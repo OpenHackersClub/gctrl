@@ -2,7 +2,9 @@ import type {
   AcceptanceRollup,
   AgentGatherResult,
   AgentOpenResult,
+  AgentRun,
   AgentRunsResponse,
+  MapHandoff,
   Issue,
   MoveIssueResult,
   Project,
@@ -282,11 +284,19 @@ export const api = {
       })
       return request<AgentRunsResponse>(`/api/agents?${qs.toString()}`)
     },
+    /** One run with its full session map. */
+    get: (id: string) => request<AgentRun>(`/api/agents/${encodeURIComponent(id)}`),
     open: (id: string, opts?: { dryRun?: boolean }) =>
       request<AgentOpenResult>(
         `/api/agents/${encodeURIComponent(id)}/open${opts?.dryRun ? "?dry_run=true" : ""}`,
         { method: "POST" },
       ),
+    /** Type `\N approve` into the run's iTerm2 session; 409 when the run is mid-turn. */
+    approve: (id: string, expected: MapHandoff) =>
+      request<AgentOpenResult>(`/api/agents/${encodeURIComponent(id)}/approve`, {
+        method: "POST",
+        body: JSON.stringify({ n: expected.n, expected }),
+      }),
     /** Resume `ids` as tabs of one new iTerm2 window on the active Space. */
     gather: (ids: string[], opts: { closeOld: boolean }) =>
       request<AgentGatherResult>(`/api/agents/gather`, {

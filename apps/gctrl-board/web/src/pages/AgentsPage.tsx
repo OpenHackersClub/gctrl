@@ -1,7 +1,10 @@
-import { useCallback, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { api } from "../api/client"
+import { AgentDetailPane } from "../components/AgentDetailPane"
 import { AgentRunCard } from "../components/AgentRunCard"
 import { GatherDialog } from "../components/GatherDialog"
+import { LaneLinks } from "../components/LaneLinks"
+import { ProjectFilter } from "../components/ProjectFilter"
 import { useAgents } from "../hooks/useAgents"
 import {
   AGENT_COLUMNS,
@@ -13,6 +16,8 @@ import {
   gatherErrorMessage,
   gatherResultMessage,
   laneSummary,
+  projectOptions,
+  visibleLanes,
   needsYouSessionIds,
   openErrorMessage,
   openResultMessage,
@@ -31,6 +36,19 @@ interface Props {
   onToast: (message: string, type?: "error" | "success") => void
 }
 
+/** Projects the operator hid from the board; a new project shows by default. */
+const HIDDEN_PROJECTS_KEY = "gctrl.agents.hiddenProjects"
+
+function loadHiddenProjects(): Set<string> {
+  try {
+    const raw = typeof window !== "undefined" ? window.localStorage.getItem(HIDDEN_PROJECTS_KEY) : null
+    const parsed: unknown = raw ? JSON.parse(raw) : []
+    return new Set(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [])
+  } catch {
+    return new Set()
+  }
+}
+
 /**
  * Every coding-agent run on this machine (Claude Code, Codex, Hermes, Pi):
  * state columns × project swimlanes. Spec:
@@ -47,6 +65,7 @@ export function AgentsPage({ onToast }: Props) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [gatherOpen, setGatherOpen] = useState(false)
   const [gathering, setGathering] = useState(false)
+  const [inspectedId, setInspectedId] = useState<string | null>(null)
 
   const { data, messages, loading, error, refresh } = useAgents({ includeHeadless, includeStale })
 
@@ -56,7 +75,17 @@ export function AgentsPage({ onToast }: Props) {
     () => needsYouSessionIds(messages, new Date(nowMinute * 60_000)),
     [messages, nowMinute],
   )
-  const lanes = useMemo(() => buildLanes(data?.runs ?? [], needsYou), [data, needsYou])
+  const [hiddenProjects, setHiddenProjects] = useState<ReadonlySet<string>>(loadHiddenProjects)
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(HIDDEN_PROJECTS_KEY, JSON.stringify([...hiddenProjects]))
+    } catch {
+      // Storage unavailable (private mode): the filter lasts for this visit.
+    }
+  }, [hiddenProjects])
+  const allLanes = useMemo(() => buildLanes(data?.runs ?? [], needsYou), [data, needsYou])
+  const projects = useMemo(() => projectOptions(allLanes), [allLanes])
+  const lanes = useMemo(() => visibleLanes(allLanes, hiddenProjects), [allLanes, hiddenProjects])
 
   const toggleLane = useCallback((key: string) => {
     setToggledLanes((prev) => {
@@ -104,6 +133,17 @@ export function AgentsPage({ onToast }: Props) {
     [data, selected],
   )
   const queued = useMemo(() => new Set(data?.gather_queue ?? []), [data])
+  const inspected = useMemo(
+    () => (inspectedId ? (data?.runs ?? []).find((r) => r.id === inspectedId) ?? null : null),
+    [data, inspectedId],
+  )
+  const inspect = useCallback((run: AgentRun) => setInspectedId((cur) => (cur === run.id ? null : run.id)), [])
+  // The pane keeps its last run while it slides shut, then unmounts.
+  const [closingRun, setClosingRun] = useState<AgentRun | null>(null)
+  useEffect(() => {
+    if (inspected) setClosingRun(inspected)
+  }, [inspected])
+  const paneRun = inspected ?? closingRun
 
   const handleGather = useCallback(
     async ({ spaceId, closeOld }: { spaceId: number | null; closeOld: boolean }) => {
@@ -135,9 +175,12 @@ export function AgentsPage({ onToast }: Props) {
 
   const totals = useMemo(() => {
     const counts: Record<AgentColumn, number> = { needs_you: 0, running: 0, idle: 0, resumable: 0, done: 0 }
-    for (const r of data?.runs ?? []) counts[columnFor(r, needsYou)] += 1
+    for (const r of data?.runs ?? []) {
+      if (!hiddenProjects.has(r.project_key)) counts[columnFor(r, needsYou)] += 1
+    }
     return counts
-  }, [data, needsYou])
+  }, [data, needsYou, hiddenProjects])
+  const visibleRuns = AGENT_COLUMNS.reduce((n, c) => n + totals[c], 0)
 
   const gridTemplate = `repeat(4, minmax(220px, 1fr)) ${showDone ? "minmax(220px, 1fr)" : "7rem"}`
 
@@ -163,8 +206,13 @@ export function AgentsPage({ onToast }: Props) {
           </span>
         )}
         <span className="ml-auto text-zinc-500">
-          {data ? `${data.runs.length} runs · ${lanes.length} projects` : ""}
+          {data
+            ? hiddenProjects.size > 0
+              ? `${visibleRuns} of ${data.runs.length} runs · ${lanes.length} of ${allLanes.length} projects`
+              : `${data.runs.length} runs · ${allLanes.length} projects`
+            : ""}
         </span>
+        <ProjectFilter options={projects} hidden={hiddenProjects} onChange={setHiddenProjects} />
         {selecting ? (
           <>
             <button
@@ -202,68 +250,102 @@ export function AgentsPage({ onToast }: Props) {
         )}
       </div>
 
-      <div className="flex-1 overflow-auto px-4 pb-6">
-        {/* ── Column headers ── */}
-        <div
-          className="grid gap-3 sticky top-0 z-10 bg-zinc-950/95 backdrop-blur-sm pt-3 pb-2"
-          style={{ gridTemplateColumns: gridTemplate }}
-        >
-          {AGENT_COLUMNS.map((col) => (
+      <div className="flex flex-1 min-h-0">
+        {/* The board scrolls both ways; the open pane takes its own width beside it. */}
+        <div className="flex-1 min-w-0 overflow-auto px-4 pb-6" data-testid="agents-board">
+          <div className="min-w-min">
+            {/* ── Column headers ── */}
             <div
-              key={col}
-              data-testid={`agents-column-${col}`}
-              className="flex items-center gap-2 px-2 py-1.5"
-              style={{ borderTop: `2px solid ${COLUMN_ACCENT[col]}` }}
+              className="grid gap-3 sticky top-0 z-10 bg-zinc-950/95 backdrop-blur-sm pt-3 pb-2"
+              style={{ gridTemplateColumns: gridTemplate }}
             >
-              <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: COLUMN_ACCENT[col] }} />
-              <span className="text-xs font-display font-semibold tracking-wider text-zinc-400 uppercase">
-                {AGENT_COLUMN_LABELS[col]}
-              </span>
-              <span className="text-[10px] font-mono text-zinc-600 ml-auto">{totals[col]}</span>
-              {col === "done" && (
-                <button
-                  type="button"
-                  onClick={() => setShowDone((v) => !v)}
-                  className="text-[10px] font-mono text-zinc-500 hover:text-zinc-300 cursor-pointer"
-                  title={showDone ? "Collapse Done" : "Expand Done"}
+              {AGENT_COLUMNS.map((col) => (
+                <div
+                  key={col}
+                  data-testid={`agents-column-${col}`}
+                  className="flex items-center gap-2 px-2 py-1.5"
+                  style={{ borderTop: `2px solid ${COLUMN_ACCENT[col]}` }}
                 >
-                  {showDone ? "◂" : "▸"}
-                </button>
-              )}
+                  <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: COLUMN_ACCENT[col] }} />
+                  <span className="text-xs font-display font-semibold tracking-wider text-zinc-400 uppercase">
+                    {AGENT_COLUMN_LABELS[col]}
+                  </span>
+                  <span className="text-[10px] font-mono text-zinc-600 ml-auto">{totals[col]}</span>
+                  {col === "done" && (
+                    <button
+                      type="button"
+                      onClick={() => setShowDone((v) => !v)}
+                      className="text-[10px] font-mono text-zinc-500 hover:text-zinc-300 cursor-pointer"
+                      title={showDone ? "Collapse Done" : "Expand Done"}
+                    >
+                      {showDone ? "◂" : "▸"}
+                    </button>
+                  )}
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
 
-        {loading && !data ? (
-          <p className="text-[13px] font-mono text-zinc-600 px-2 py-8">loading runs…</p>
-        ) : lanes.length === 0 ? (
-          <p className="text-[13px] font-mono text-zinc-600 px-2 py-8">
-            {error ? `Cannot reach /api/agents: ${error}` : "No runs match the filters."}
-          </p>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {lanes.map((lane) => {
-              const expanded = lane.live !== toggledLanes.has(lane.projectKey)
-              return (
-                <Lane
-                  key={lane.projectKey}
-                  lane={lane}
-                  expanded={expanded}
-                  showDone={showDone}
-                  gridTemplate={gridTemplate}
-                  now={now}
-                  opening={opening}
-                  onToggle={toggleLane}
-                  onOpen={handleOpen}
-                  selecting={selecting}
-                  selected={selected}
-                  queued={queued}
-                  onSelect={toggleSelected}
-                />
-              )
-            })}
+            {loading && !data ? (
+              <p className="text-[13px] font-mono text-zinc-600 px-2 py-8">loading runs…</p>
+            ) : lanes.length === 0 ? (
+              <p className="text-[13px] font-mono text-zinc-600 px-2 py-8">
+                {error
+                  ? `Cannot reach /api/agents: ${error}`
+                  : hiddenProjects.size > 0 && allLanes.length > 0
+                    ? "Every project with runs is hidden — open Projects to show some."
+                    : "No runs match the filters."}
+              </p>
+            ) : (
+              <div className="flex flex-col gap-2">
+                {lanes.map((lane) => {
+                  const expanded = lane.live !== toggledLanes.has(lane.projectKey)
+                  return (
+                    <Lane
+                      key={lane.projectKey}
+                      lane={lane}
+                      expanded={expanded}
+                      showDone={showDone}
+                      gridTemplate={gridTemplate}
+                      now={now}
+                      opening={opening}
+                      onToggle={toggleLane}
+                      onOpen={handleOpen}
+                      selecting={selecting}
+                      selected={selected}
+                      queued={queued}
+                      onSelect={toggleSelected}
+                      inspectedId={inspectedId}
+                      onInspect={inspect}
+                    />
+                  )
+                })}
+              </div>
+            )}
           </div>
-        )}
+        </div>
+        <div
+          data-testid="agent-detail-slot"
+          aria-hidden={!inspected}
+          onTransitionEnd={() => {
+            if (!inspected) setClosingRun(null)
+          }}
+          className={`flex justify-end shrink-0 overflow-hidden transition-[width] duration-200 ease-out motion-reduce:transition-none ${
+            inspected ? "w-[30rem] max-w-[70vw]" : "w-0"
+          }`}
+        >
+          {paneRun && (
+            <AgentDetailPane
+              key={paneRun.id}
+              run={paneRun}
+              refreshKey={data?.generated_at ?? ""}
+              now={now}
+              busy={opening === paneRun.id}
+              onClose={() => setInspectedId(null)}
+              onOpen={handleOpen}
+              onToast={onToast}
+            />
+          )}
+        </div>
       </div>
       {gatherOpen && (
         <GatherDialog
@@ -290,6 +372,8 @@ function Lane({
   selected,
   queued,
   onSelect,
+  inspectedId,
+  onInspect,
 }: {
   lane: AgentLane
   expanded: boolean
@@ -303,6 +387,8 @@ function Lane({
   selected: ReadonlySet<string>
   queued: ReadonlySet<string>
   onSelect: (run: AgentRun) => void
+  inspectedId: string | null
+  onInspect: (run: AgentRun) => void
 }) {
   return (
     <section data-testid={`agents-lane-${lane.projectKey}`} className="border border-zinc-800/60 bg-zinc-950/40">
@@ -316,6 +402,7 @@ function Lane({
         {lane.live && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="live runs" />}
         {!expanded && <span className="text-[11px] font-mono text-zinc-500 truncate">{laneSummary(lane, now)}</span>}
       </button>
+      <LaneLinks links={lane.links} now={now} />
 
       {expanded && (
         <div className="grid gap-3 px-3 pb-3 pt-1" style={{ gridTemplateColumns: gridTemplate }}>
@@ -338,6 +425,8 @@ function Lane({
                     selected={selected.has(run.id)}
                     queued={queued.has(run.id)}
                     onSelect={onSelect}
+                    inspected={inspectedId === run.id}
+                    onInspect={onInspect}
                   />
                 ))}
               </div>

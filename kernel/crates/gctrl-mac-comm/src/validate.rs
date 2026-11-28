@@ -112,6 +112,21 @@ pub fn tty(value: &str) -> Result<(), CommError> {
     }
 }
 
+// One line typed into a terminal: printable ASCII only, so it holds no
+// newline (a second submitted line) or escape sequence.
+lazy_regex!(re_typed_line, r"^[\x20-\x7E]{1,200}$");
+
+pub fn typed_line(value: &str) -> Result<(), CommError> {
+    if re_typed_line().is_match(value) {
+        Ok(())
+    } else {
+        Err(CommError::Validation {
+            field: "line",
+            pattern: r"[\x20-\x7E]{1,200}",
+        })
+    }
+}
+
 pub fn cwd(value: &str) -> Result<(), CommError> {
     if re_cwd().is_match(value) {
         Ok(())

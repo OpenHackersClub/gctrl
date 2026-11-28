@@ -153,6 +153,59 @@ pub async fn close_tty(tty: &str) -> Result<Option<String>, CommError> {
     }
 }
 
+// The line and the Return go as two writes: a TUI that reads them in one
+// chunk takes the chunk for a paste and inserts the Return as a newline.
+#[cfg(target_os = "macos")]
+const TYPE_BY_TTY: &str = r#"
+on run argv
+  set target_tty to item 1 of argv
+  set typed_line to item 2 of argv
+  set cr to ASCII character 13
+  if application "iTerm2" is running then
+    tell application "iTerm2"
+      repeat with w in windows
+        repeat with t in tabs of w
+          repeat with s in sessions of t
+            if tty of s is target_tty then
+              tell s to write text typed_line newline no
+              delay 0.3
+              tell s to write text cr newline no
+              return "iterm2"
+            end if
+          end repeat
+        end repeat
+      end repeat
+    end tell
+  end if
+  return "not_found"
+end run
+"#;
+
+/// Type `line` and Return into the iTerm2 session whose tty is `tty`,
+/// without raising it. Returns `false` when no iTerm2 session has that tty.
+pub async fn type_into_tty(tty: &str, line: &str) -> Result<bool, CommError> {
+    validate::tty(tty)?;
+    validate::typed_line(line)?;
+
+    #[cfg(target_os = "macos")]
+    {
+        let osa = crate::osascript::Osascript {
+            timeout_ms: 5_000,
+            target_label: "iTerm2",
+        };
+        let out = osa.run_with_args(&[TYPE_BY_TTY], &[tty, line]).await?;
+        if out.exit_code != 0 {
+            return Err(crate::focus::classify_osascript_error(out.exit_code, &out.stderr, "iTerm2"));
+        }
+        Ok(out.stdout.trim() == "iterm2")
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err(CommError::NotSupported)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,6 +219,18 @@ mod tests {
                 "accepted {bad:?}"
             );
             assert!(matches!(close_tty(bad).await, Err(CommError::Validation { .. })));
+            assert!(matches!(type_into_tty(bad, "\\1 approve").await, Err(CommError::Validation { .. })));
+        }
+    }
+
+    #[tokio::test]
+    async fn types_one_printable_line_only() {
+        for bad in ["", "\\1 approve\n", "\\1 approve\r\\2 approve", "\u{1b}[A", "é"] {
+            let r = type_into_tty("/dev/ttys003", bad).await;
+            assert!(
+                matches!(r, Err(CommError::Validation { field: "line", .. })),
+                "accepted {bad:?}"
+            );
         }
     }
 }

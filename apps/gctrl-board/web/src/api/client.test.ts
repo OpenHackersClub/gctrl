@@ -204,6 +204,13 @@ describe("api client base URL resolution", () => {
   })
 
   // driver-agents routes live at the kernel root (`/api/agents`).
+  it("agents.approve binds approval to the displayed hand-off", async () => {
+    const expected = { n: 1, who: "operator", type: "signoff" as const, action: "Merge change" }
+    await api.agents.approve("codex:a", expected)
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/agents/codex%3Aa/approve")
+    expect(JSON.parse(fetchMock.mock.calls[0][1]?.body as string)).toEqual({ n: 1, expected })
+  })
+
   it("agents.list passes both filter flags", async () => {
     setDesktop(undefined)
     await api.agents.list({ includeHeadless: false, includeStale: true })
