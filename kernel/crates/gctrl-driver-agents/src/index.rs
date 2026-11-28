@@ -195,7 +195,11 @@ pub(crate) fn run_links(r: &AgentRun) -> Option<RunLinks> {
             });
         }
     }
-    let reports = r.map.as_ref().map(|m| m.reports.clone()).unwrap_or_default();
+    let reports = r
+        .map
+        .as_ref()
+        .map(|m| m.reports.clone())
+        .unwrap_or_default();
     if refs.is_empty() && reports.is_empty() {
         return None;
     }
@@ -406,7 +410,7 @@ impl AgentIndex {
 /// goal's status wins when it changed last.
 fn apply_reported(records: &mut [RunRecord], reported: &HashMap<String, SessionMap>) {
     for r in records.iter_mut() {
-        let id = format!("{}:{}", r.harness.prefix(), r.native_id);
+        let id = format!("{}:{}", r.harness.prefix(), r.identity);
         let Some(m) = reported.get(&id) else { continue };
         let merged = match r.map.as_ref() {
             Some(goal) if goal.source == crate::codex::GOAL_SOURCE => with_goal(m, goal),
@@ -428,8 +432,9 @@ fn with_goal(reported: &SessionMap, goal: &SessionMap) -> SessionMap {
     let mut m = reported.clone();
     m.goal = goal.goal.clone();
     m.goal_pinned = true;
-    if goal.updated_at > reported.updated_at && goal.status.is_some() {
+    if goal.updated_at > reported.updated_at {
         m.status = goal.status.clone();
+        m.summary = goal.summary.clone();
     }
     m
 }
@@ -830,6 +835,47 @@ mod tests {
             now,
         );
         assert_eq!(all.runs.len(), runs.len());
+    }
+
+    #[test]
+    fn reported_maps_follow_the_stable_compression_identity() {
+        let mut rec = RunRecord::new(Harness::Hermes, "leaf".into(), "/w".into(), Utc::now());
+        rec.identity = "root".into();
+        let reported = SessionMap {
+            source: "kernel".into(),
+            goal: Some("Finish the compressed conversation".into()),
+            ..SessionMap::default()
+        };
+        apply_reported(
+            std::slice::from_mut(&mut rec),
+            &HashMap::from([("hermes:root".into(), reported.clone())]),
+        );
+        let run = build_run(&mut Resolver::new("/nonexistent".into()), rec, Utc::now());
+        assert_eq!(run.id, "hermes:root");
+        assert_eq!(run.native_id, "leaf");
+        assert_eq!(run.map, Some(reported));
+    }
+
+    #[test]
+    fn newer_native_goals_replace_reported_status_and_summary() {
+        use crate::codex::ThreadGoal;
+        let reported = SessionMap {
+            status: Some("done".into()),
+            summary: Some("Old completion".into()),
+            updated_at: Some(rfc3339(crate::adapter::from_ms(1_000))),
+            ..SessionMap::default()
+        };
+        for status in ["paused", "budget_limited", "usage_limited"] {
+            let goal = ThreadGoal {
+                objective: "Finish the fix".into(),
+                status: status.into(),
+                updated_at_ms: 2_000,
+            }
+            .to_map();
+            let merged = with_goal(&reported, &goal);
+            assert_eq!(merged.status, goal.status, "{status}");
+            assert_eq!(merged.summary, goal.summary, "{status}");
+        }
     }
 
     #[test]
