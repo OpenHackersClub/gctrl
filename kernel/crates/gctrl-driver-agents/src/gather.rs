@@ -647,6 +647,7 @@ mod tests {
             goal: None,
             progress: None,
             map: None,
+            links: None,
             last_prompt: None,
             pr: None,
             cost_usd: None,

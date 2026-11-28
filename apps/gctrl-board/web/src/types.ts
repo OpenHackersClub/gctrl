@@ -672,6 +672,13 @@ export interface MapReport {
   done?: boolean
 }
 
+export interface RunLinks {
+  refs: MapRef[]
+  reports: MapReport[]
+  /** When the map last changed, else the run's `updated_at`. */
+  at: string
+}
+
 export interface SessionMap {
   /** `session-map` (Claude Code mod store), `transcript`, or `kernel` (reported via the API). */
   source: string
@@ -706,6 +713,8 @@ export interface AgentRun {
   progress?: AgentProgress | null
   /** Full session map; only `GET /api/agents/{id}` carries it. */
   map?: SessionMap | null
+  /** The map's refs and reports plus the run's PR; only the list carries it. */
+  links?: RunLinks | null
   last_prompt: string | null
   pr: AgentPr | null
   cost_usd: number | null

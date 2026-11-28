@@ -2,7 +2,7 @@
 
 use crate::gather::{gather, GatherRequest};
 use crate::index::{launch_request, AgentIndex, ListOptions};
-use crate::model::{AgentRun, OpenResponse};
+use crate::model::{AgentRun, LiveStatus, OpenResponse};
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -154,6 +154,65 @@ async fn open(
     }
 }
 
+#[derive(Deserialize)]
+struct ApproveBody {
+    /// The `\N` of the hand-off row being approved.
+    n: u32,
+}
+
+/// The tty and line that approve hand-off `n` of `run`, or why the run
+/// cannot take it. Only an idle run takes a typed answer: mid-turn, a
+/// permission or approval prompt can be open, and a typed `1` answers it.
+fn approve_target(run: &AgentRun, n: u32) -> Result<(String, String), (StatusCode, String)> {
+    let conflict = |m: String| Err((StatusCode::CONFLICT, m));
+    let has_row = run
+        .map
+        .as_ref()
+        .is_some_and(|m| m.handoffs.iter().any(|h| h.n == Some(n)));
+    if !has_row {
+        return conflict(format!("hand-off \\{n} is no longer open"));
+    }
+    let Some(live) = &run.live else {
+        return conflict("the session is not running".into());
+    };
+    let Some(tty) = live.tty.clone() else {
+        return conflict("the session has no terminal".into());
+    };
+    if live.status != LiveStatus::Idle {
+        return conflict("the agent is mid-turn; approve once the turn ends".into());
+    }
+    Ok((tty, format!("\\{n} approve")))
+}
+
+/// Type `\N approve` into the run's iTerm2 session.
+async fn approve(
+    State(index): State<Arc<AgentIndex>>,
+    Path(id): Path<String>,
+    Query(p): Query<OpenParams>,
+    Json(body): Json<ApproveBody>,
+) -> Response {
+    // Busy or idle must be current: see approve_target.
+    let all = match runs(&index, Duration::ZERO).await {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
+    let Some(run) = all.into_iter().find(|x| x.id == id) else {
+        return (StatusCode::NOT_FOUND, "unknown run").into_response();
+    };
+    let (tty, line) = match approve_target(&run, body.n) {
+        Ok(t) => t,
+        Err(e) => return e.into_response(),
+    };
+    if p.dry_run {
+        return ok("would_type", Some(tty), Some(line));
+    }
+    match gctrl_mac_comm::type_into_tty(&tty, &line).await {
+        Ok(true) => ok("typed", Some("iTerm2".into()), Some(line)),
+        Ok(false) => ok("none", Some("terminal_not_found".into()), Some(line)),
+        Err(e) => comm_error(e),
+    }
+}
+
 /// Mount `/api/agents/*` with its own index state.
 async fn gather_runs(
     State(index): State<Arc<AgentIndex>>,
@@ -226,6 +285,7 @@ pub fn router<S: Clone + Send + Sync + 'static>(index: Arc<AgentIndex>) -> Route
         .route("/api/agents/gather", post(gather_runs))
         .route("/api/agents/map", post(update_map_by_process))
         .route("/api/agents/{id}/open", post(open))
+        .route("/api/agents/{id}/approve", post(approve))
         .route("/api/agents/{id}/map", post(update_map))
         .route(
             "/api/agents/{id}/gather",
@@ -437,5 +497,169 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["action"], "none");
         assert_eq!(body["detail"], "launch_in_progress");
+    }
+
+    fn run_with(handoff_n: Option<u32>, live: Option<crate::model::LiveInfo>) -> AgentRun {
+        use crate::model::{Harness, MapHandoff, RunState, SessionMap};
+        AgentRun {
+            id: "claude:x".into(),
+            harness: Harness::ClaudeCode,
+            native_id: "x".into(),
+            title: "t".into(),
+            name: None,
+            project_key: "p".into(),
+            cwd: "/w".into(),
+            cwd_exists: true,
+            worktree: None,
+            git_branch: None,
+            goal: None,
+            progress: None,
+            map: Some(SessionMap {
+                handoffs: vec![MapHandoff {
+                    who: "operator".into(),
+                    kind: "signoff".into(),
+                    action: "Merge #247".into(),
+                    why: None,
+                    n: handoff_n,
+                    pinned: false,
+                }],
+                ..Default::default()
+            }),
+            links: None,
+            last_prompt: None,
+            pr: None,
+            cost_usd: None,
+            tokens: None,
+            model: None,
+            started_at: String::new(),
+            updated_at: String::new(),
+            headless: false,
+            archived: false,
+            stale: false,
+            live,
+            state: RunState::Idle,
+            resume_command: None,
+        }
+    }
+
+    fn live(status: LiveStatus, tty: Option<&str>) -> Option<crate::model::LiveInfo> {
+        Some(crate::model::LiveInfo {
+            pid: 7,
+            tty: tty.map(str::to_string),
+            status,
+        })
+    }
+
+    #[test]
+    fn approves_an_open_row_of_an_idle_session_only() {
+        let tty = Some("/dev/ttys004");
+        let idle = run_with(Some(2), live(LiveStatus::Idle, tty));
+        assert_eq!(
+            approve_target(&idle, 2),
+            Ok(("/dev/ttys004".into(), "\\2 approve".into()))
+        );
+        let refused = |run: &AgentRun, n: u32| approve_target(run, n).unwrap_err().1;
+        assert!(refused(&idle, 1).contains("no longer open"));
+        assert!(refused(&run_with(None, live(LiveStatus::Idle, tty)), 1).contains("no longer open"));
+        assert!(refused(&run_with(Some(1), None), 1).contains("not running"));
+        assert!(refused(&run_with(Some(1), live(LiveStatus::Idle, None)), 1).contains("no terminal"));
+        for status in [LiveStatus::Busy, LiveStatus::Unknown] {
+            let r = run_with(Some(1), live(status, tty));
+            assert_eq!(approve_target(&r, 1).unwrap_err().0, StatusCode::CONFLICT);
+            assert!(refused(&r, 1).contains("mid-turn"));
+        }
+    }
+
+    #[tokio::test]
+    async fn approve_checks_the_run_before_typing() {
+        let tmp = tempfile::tempdir().unwrap();
+        fake_home(tmp.path(), tmp.path().to_str().unwrap());
+        let index = Arc::new(AgentIndex::new(Paths::from_home(tmp.path())));
+        let post = |uri: String, body: serde_json::Value| {
+            router::<()>(Arc::clone(&index)).oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+        };
+        let table = "| \\ | Who | Type | Action | Why |\n| --- | --- | --- | --- | --- |\n\
+                     | \\1 | 🙋🏻‍♂️ operator | ✍️ [SignOff] | Merge #247 | |\n";
+        let r = post(
+            format!("/api/agents/claude:{SID}/map"),
+            serde_json::json!({ "reply": table }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        let approve = format!("/api/agents/claude:{SID}/approve?dry_run=true");
+        let r = post(approve.clone(), serde_json::json!({ "n": 1 })).await.unwrap();
+        // The fake run has no process, so it is not running.
+        assert_eq!(r.status(), StatusCode::CONFLICT);
+        let body = r.into_body().collect().await.unwrap().to_bytes();
+        assert!(String::from_utf8_lossy(&body).contains("not running"));
+        let r = post(approve, serde_json::json!({ "n": 2 })).await.unwrap();
+        assert_eq!(r.status(), StatusCode::CONFLICT);
+        let r = post(
+            "/api/agents/claude:nope/approve".into(),
+            serde_json::json!({ "n": 1 }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn the_list_carries_links_without_the_map() {
+        use crate::index::{run_links, ListOptions};
+        use crate::model::{MapRef, MapReport, PrLink};
+        let pr = |n: u64| MapRef {
+            kind: "pr".into(),
+            repo: "o/r".into(),
+            number: n,
+            url: format!("https://github.com/o/r/pull/{n}"),
+            roles: vec![],
+            title: None,
+            state: Some("open".into()),
+        };
+        let mut run = run_with(Some(1), None);
+        run.updated_at = "2026-11-29T01:00:00Z".into();
+        let map = run.map.as_mut().unwrap();
+        map.refs = vec![pr(247)];
+        map.reports = vec![MapReport {
+            slug: "plan".into(),
+            url: Some("https://r.example/plan".into()),
+            path: None,
+            unanswered: Some(2),
+            done: false,
+        }];
+        map.updated_at = Some("2026-11-29T02:00:00Z".into());
+        run.pr = Some(PrLink {
+            number: 248,
+            url: "https://github.com/o/r/pull/248".into(),
+            repository: Some("o/r".into()),
+        });
+        let links = run_links(&run).unwrap();
+        assert_eq!(
+            links.refs.iter().map(|r| r.number).collect::<Vec<_>>(),
+            vec![247, 248]
+        );
+        assert_eq!(links.reports.len(), 1);
+        assert_eq!(links.at, "2026-11-29T02:00:00Z");
+
+        // The run's PR is not repeated when the map already lists it.
+        run.pr.as_mut().unwrap().url = pr(247).url;
+        assert_eq!(run_links(&run).unwrap().refs.len(), 1);
+        run.map.as_mut().unwrap().updated_at = None;
+        assert_eq!(run_links(&run).unwrap().at, "2026-11-29T01:00:00Z");
+
+        let listed = AgentIndex::list(&[run.clone()], ListOptions::default(), Utc::now());
+        assert!(listed.runs[0].map.is_none());
+        assert_eq!(listed.runs[0].links.as_ref().unwrap().refs[0].number, 247);
+
+        let bare = run_with(Some(1), None);
+        assert_eq!(run_links(&bare), None);
     }
 }

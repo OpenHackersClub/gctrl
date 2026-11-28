@@ -37,6 +37,69 @@ export interface AgentLane {
   latestUpdate: string
   /** True when any run in the lane has a live process. */
   live: boolean
+  /** PRs, issues and reports from the lane's runs, newest first. */
+  links: LaneLink[]
+}
+
+/** A PR, issue or report on a project's links line. */
+export interface LaneLink {
+  key: string
+  kind: "pr" | "issue" | "report"
+  label: string
+  title: string | null
+  /** `open`, `merged`, `closed`; for a report `answered`, `N unanswered` or `draft`. */
+  state: string | null
+  /** Null for a report with no `https://` page. */
+  url: string | null
+  at: string
+}
+
+const time = (iso: string) => {
+  const t = Date.parse(iso)
+  return Number.isNaN(t) ? 0 : t
+}
+
+/**
+ * The PRs, issues and reports the lane's runs touched, one entry per URL (or
+ * report), newest first. Stale runs contribute none.
+ */
+export function laneLinks(runs: AgentRun[]): LaneLink[] {
+  const byKey = new Map<string, LaneLink>()
+  const add = (l: LaneLink) => {
+    const cur = byKey.get(l.key)
+    if (cur && time(l.at) <= time(cur.at)) return
+    // Re-insert so links at one time keep the newer run's order.
+    byKey.delete(l.key)
+    byKey.set(l.key, l)
+  }
+  for (const r of runs) {
+    if (r.stale || !r.links) continue
+    const { at } = r.links
+    for (const ref of r.links.refs) {
+      const repo = ref.repo.split("/").pop() ?? ""
+      add({
+        key: ref.url,
+        kind: ref.kind,
+        label: `${ref.kind === "pr" ? "PR" : "Issue"} ${repo}#${ref.number}`,
+        title: ref.title ?? null,
+        state: ref.state ?? null,
+        url: ref.url,
+        at,
+      })
+    }
+    for (const rep of r.links.reports) {
+      add({
+        key: `report:${rep.url ?? rep.path ?? rep.slug}`,
+        kind: "report",
+        label: rep.slug,
+        title: null,
+        state: rep.done ? "answered" : rep.unanswered ? `${rep.unanswered} unanswered` : "draft",
+        url: rep.url && /^https?:\/\//.test(rep.url) ? rep.url : null,
+        at,
+      })
+    }
+  }
+  return [...byKey.values()].sort((a, b) => time(b.at) - time(a.at))
 }
 
 /**
@@ -117,6 +180,7 @@ export function buildLanes(runs: AgentRun[], needsYou: ReadonlySet<string>): Age
         "",
       ),
       live: projectRuns.some((r) => r.live !== null),
+      links: laneLinks(projectRuns),
     })
   }
 
@@ -147,19 +211,15 @@ export function relativeTime(iso: string, now: Date): string {
   return `${Math.floor(hours / 24)}d ago`
 }
 
-/** Card headline: the `/rename` or thread name, else the title. */
+/** Card headline: the `/rename` or thread name, else `agent-<harness>` (`agent-claudecode`). */
 export function cardHeadline(run: AgentRun): string {
-  return run.name ?? run.title
+  return run.name ?? `agent-${run.harness.replace(/-/g, "")}`
 }
 
-/**
- * What the card leads with: the goal, else the title when the headline is a
- * different name. Null when it would repeat the headline.
- */
+/** What the card leads with: the goal, else the title. Null when it would repeat the headline. */
 export function cardGoal(run: AgentRun): string | null {
-  const headline = cardHeadline(run)
-  const goal = run.goal ?? (run.title !== headline ? run.title : null)
-  return goal && goal !== headline ? goal : null
+  const goal = run.goal ?? run.title
+  return goal && goal !== cardHeadline(run) ? goal : null
 }
 
 /** One line on where the work stands: current step or summary, with step count. */

@@ -123,6 +123,15 @@ pub struct MapRef {
     pub state: Option<String>,
 }
 
+/// The links a run contributes to its project's line on the board.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunLinks {
+    pub refs: Vec<MapRef>,
+    pub reports: Vec<MapReport>,
+    /// When the map last changed, else the run's `updated_at` (RFC 3339).
+    pub at: String,
+}
+
 /// A report page the session drafted or opened.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MapReport {
@@ -222,6 +231,10 @@ pub struct AgentRun {
     /// The full session map; `GET /api/agents/{id}` carries it, the list does not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map: Option<SessionMap>,
+    /// The map's GitHub refs and reports and the run's PR, for the
+    /// project's links line. Only the list carries it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub links: Option<RunLinks>,
     pub last_prompt: Option<String>,
     pub pr: Option<PrLink>,
     pub cost_usd: Option<f64>,

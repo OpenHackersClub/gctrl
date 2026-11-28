@@ -157,7 +157,12 @@ export function AgentRunCard({
           >
             {harness.label}
           </span>
-          <span className="font-mono text-[12px] text-zinc-200 truncate">{headline}</span>
+          <span
+            data-testid="agent-name"
+            className={`font-mono text-[12px] truncate ${run.name ? "text-zinc-200" : "text-zinc-500"}`}
+          >
+            {headline}
+          </span>
           {run.worktree && (
             <span className="font-mono text-[11px] text-zinc-500 shrink-0">[/{run.worktree}]</span>
           )}

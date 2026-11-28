@@ -6,7 +6,8 @@ use crate::codex::CodexAdapter;
 use crate::hermes::HermesAdapter;
 use crate::kernel_maps::{KernelMaps, MapUpdate};
 use crate::model::{
-    AgentRun, Harness, Hidden, ListResponse, LiveInfo, LiveStatus, RunState, SessionMap,
+    AgentRun, Harness, Hidden, ListResponse, LiveInfo, LiveStatus, MapRef, RunLinks, RunState,
+    SessionMap,
 };
 use crate::pi::PiAdapter;
 use crate::procs;
@@ -178,6 +179,34 @@ pub fn is_stale(live: bool, updated: DateTime<Utc>, now: DateTime<Utc>) -> bool 
     !live && now - updated >= stale_after()
 }
 
+/// The map's refs and reports, plus the run's PR when the map lacks it.
+pub(crate) fn run_links(r: &AgentRun) -> Option<RunLinks> {
+    let mut refs = r.map.as_ref().map(|m| m.refs.clone()).unwrap_or_default();
+    if let Some(pr) = &r.pr {
+        if !refs.iter().any(|x| x.url == pr.url) {
+            refs.push(MapRef {
+                kind: "pr".into(),
+                repo: pr.repository.clone().unwrap_or_default(),
+                number: pr.number,
+                url: pr.url.clone(),
+                roles: Vec::new(),
+                title: None,
+                state: None,
+            });
+        }
+    }
+    let reports = r.map.as_ref().map(|m| m.reports.clone()).unwrap_or_default();
+    if refs.is_empty() && reports.is_empty() {
+        return None;
+    }
+    let at = r
+        .map
+        .as_ref()
+        .and_then(|m| m.updated_at.clone())
+        .unwrap_or_else(|| r.updated_at.clone());
+    Some(RunLinks { refs, reports, at })
+}
+
 fn rfc3339(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
@@ -285,10 +314,11 @@ impl AgentIndex {
             } else if r.stale && !opts.include_stale {
                 hidden.stale += 1;
             } else {
-                // The list carries goal and progress; the full map comes
-                // with `GET /api/agents/{id}`.
+                // The list carries goal, progress and links; the full map
+                // comes with `GET /api/agents/{id}`.
                 out.push(AgentRun {
                     map: None,
+                    links: run_links(r),
                     ..r.clone()
                 });
             }
@@ -425,6 +455,7 @@ fn build_run(resolver: &mut Resolver, r: RunRecord, now: DateTime<Utc>) -> Agent
         goal: r.goal,
         progress: r.progress,
         map: r.map,
+        links: None,
         last_prompt: r.last_prompt,
         pr: r.pr,
         cost_usd: r.cost_usd,

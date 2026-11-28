@@ -75,6 +75,7 @@ The index lives in kernel memory. It is built on a background thread at kernel s
 | `git_branch` | string \| null | Branch at the last record (Claude, Codex) |
 | `goal` | string \| null | The outcome the run works toward, cut to 160 chars. Claude: the session-map goal (which already reflects `/goal`), else the `/goal` condition. Codex: the generated thread name, unless `/rename` replaced it with an `s-` handle or it equals the title. |
 | `map` | session map \| null | The full session map (§ Terms), with `source` = `session-map`, `transcript` or `kernel`. Only `GET /api/agents/{id}` carries it; the list leaves it out. |
+| `links` | `{refs, reports, at}` \| null | The map's GitHub refs and reports, plus the run's `pr` when the map lacks it; `at` is the map's `updated_at`, else the run's. Only the list carries it, for the lane's links line. Null when there are none. |
 | `progress` | `{status, summary, current_step, steps_done, steps_total}` \| null | Claude session map: `status` (`active`, `blocked`, `handoff`, `done`), the one-line summary, the step in progress (else the first pending step), and step counts. Null when the session never reported a map. |
 | `last_prompt` | string \| null | Last user prompt, cut to 200 chars |
 | `pr` | `{number, url, repository}` \| null | Last `pr-link` record (Claude) |
@@ -140,6 +141,23 @@ The **Needs you** column is computed by the board. A live run is in Needs you wh
 | Unknown id | 404 | `unknown run` |
 | Not live and `cwd_exists = false` | 409 | `cwd_missing` |
 | Automation denied | 403 | From mac-comm |
+
+`POST /api/agents/{id}/approve?dry_run=false` with `{"n": 1}` types `\1 approve` and Return into the run's iTerm2 session, the operator's answer to hand-off row `\1`. The session stays where it is.
+
+| Case | Status | Body |
+| --- | --- | --- |
+| Typed into the iTerm2 session whose tty matches | 200 | `{"action":"typed","detail":"iTerm2","command":"\\1 approve"}` |
+| No iTerm2 session has the tty | 200 | `{"action":"none","detail":"terminal_not_found"}` |
+| `dry_run=true` | 200 | `{"action":"would_type","detail":"<tty>","command":"\\1 approve"}` |
+| Unknown id | 404 | `unknown run` |
+| The map has no hand-off with that `n` | 409 | `hand-off \1 is no longer open` |
+| Not live, or live with no tty | 409 | `the session is not running` / `the session has no terminal` |
+| Live status `busy` or `unknown` | 409 | `the agent is mid-turn; approve once the turn ends` |
+
+1. Only an idle run takes the answer. Mid-turn, a permission or approval prompt can be open, and a typed `1` would answer the prompt instead.
+2. The kernel refreshes liveness and the map before it checks, so a row the agent's latest reply replaced returns 409.
+3. The line and the Return go as two writes 0.3 s apart. A terminal UI that reads both in one chunk takes it for a paste and inserts the Return as a newline.
+4. The kernel composes the line from `n`; mac-comm accepts one line of printable ASCII (1 to 200 characters) and passes it to AppleScript as an `argv` item.
 
 `POST /api/agents/gather` with `{"ids": ["claude:…", "codex:…"], "close_old": true}`
 
@@ -290,17 +308,19 @@ sequenceDiagram
 ## Board page
 
 1. Route `/agents` in the gctrl-board SPA, with a nav entry. gctrl-desktop renders the page.
-2. Columns: Needs you, Running, Idle, Resumable, Done (collapsed). Swimlanes: one per `project_key`, sorted by the most urgent column, then by `updated_at`. A lane with no live run collapses to one summary line.
+2. Columns: Needs you, Running, Idle, Resumable, Done (collapsed). Swimlanes: one per `project_key`, sorted by the most urgent column, then by `updated_at`. A lane with no live run collapses to one summary line. Columns keep a 220 px minimum width, and the board scrolls horizontally when they do not fit.
+   Under each lane header, one line links the project's latest PRs, issues and reports: the GitHub refs and reports of its runs' maps plus each run's PR, one entry per URL at its newest time, newest first. Stale runs contribute none. The line shows four with their state (`open`, `merged`, `2 unanswered`); **+N more** expands the full list with titles and times. A report links only to an `https://` page.
 3. Header toggles: **Show headless** and **Show stale (7d+)**. Both are off by default and map to the query parameters.
    **Projects** is a multi-select of the swimlanes to show: one checkbox per project with its run count and a live mark, a text filter, **All**, **None**, **Live only** (projects with a live run), and **only** per project. The page stores the hidden projects in `localStorage` (`gctrl.agents.hiddenProjects`), so a new project shows by default. Column counts and the run total count only shown projects.
 4. A card identifies the run by what it is working on:
-   1. Top row: `name [worktree]` (or the title) and a harness mark (CC, CX, HM, PI).
-   2. The goal, up to two lines. With no goal, the title when it differs from the headline.
+   1. Top row: a harness mark (CC, CX, HM, PI) and `name [worktree]`. A run with no name shows `agent-<harness>` (`agent-claudecode`, `agent-codex`, `agent-hermes`, `agent-pi`), dimmed.
+   2. The goal, up to two lines. With no goal, the title.
    3. Where the work stands: a `blocked`, `handoff` or `done` chip, then the current step (else the summary) and `steps_done/steps_total`.
    4. Bottom row: the branch, the relative `updated_at`, cost or tokens, and a PR chip. A run in `gather_queue` shows **waiting to move**.
    5. The last prompt appears only in the hover tooltip, with the goal, summary, cwd and resume command.
 5. **iTerm2 ↗** and the pane's terminal button call `POST /api/agents/{id}/open`, and a toast shows the result. The page polls every 5 s.
-6. A click on a card opens the **session-map pane** beside the board: goal (📌 when set with `/goal`, ⏸ with the reason while paused), status chip and summary, hand-offs grouped by recipient (operator first, `\N` or `→`), a progress bar and the step list, GitHub refs as links, reports, and the run's cwd, last prompt, model, usage, process and map source. **Go to iTerm2** (live) or **Resume in iTerm2** opens the terminal, **Copy map** copies the map as text in the mod's brief format, and Escape closes the pane. The pane re-reads `GET /api/agents/{id}` on every list poll.
+6. A click on a card slides the **session-map pane** in at the right edge, beside the board: the board narrows to make room and the pane covers no card. The pane shows the goal (📌 when set with `/goal`, ⏸ with the reason while paused), status chip and summary, hand-offs grouped by recipient (operator first, `\N` or `→`), a progress bar and the step list, GitHub refs as links, reports, and the run's cwd, last prompt, model, usage, process and map source. **Go to iTerm2** (live) or **Resume in iTerm2** opens the terminal, **Copy map** copies the map as text in the mod's brief format, and Escape closes the pane. The pane re-reads `GET /api/agents/{id}` on every list poll.
+   On a live run, each numbered hand-off row has **Approve**, which calls `POST /api/agents/{id}/approve` with the row's `n`. It is disabled while the run is mid-turn, and the row shows **sent ✓** once the line is typed.
 7. Each card's **iTerm2 ↗** button focuses the live pane or resumes the run, without opening the session-map pane.
 8. **Select** switches the page to select mode: a click toggles a card's selection. **Gather N into a Space…** opens a dialog with the user desktops from `GET /api/macos/spaces` (the current one preselected), a preview of how each run moves, and **Close the panes they leave behind** (on by default).
 

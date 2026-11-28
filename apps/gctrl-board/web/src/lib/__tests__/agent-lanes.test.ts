@@ -15,6 +15,7 @@ import {
   visibleLanes,
   gatherPreview,
   gatherResultMessage,
+  laneLinks,
   laneSummary,
   needsYouSessionIds,
   openErrorMessage,
@@ -183,11 +184,13 @@ describe("relativeTime", () => {
 })
 
 describe("cardHeadline", () => {
-  it("prefers the name, falls back to the title", () => {
+  it("prefers the name, falls back to agent-<harness>", () => {
     expect(cardHeadline(run({ id: "claude:a", name: "s-agent-panel", title: "agent panel" }))).toBe(
       "s-agent-panel",
     )
-    expect(cardHeadline(run({ id: "claude:b", name: null, title: "Fix the build" }))).toBe("Fix the build")
+    expect(cardHeadline(run({ id: "claude:b", name: null, title: "Fix the build" }))).toBe("agent-claudecode")
+    expect(cardHeadline(run({ id: "codex:c", harness: "codex" }))).toBe("agent-codex")
+    expect(cardHeadline(run({ id: "pi:d", harness: "pi" }))).toBe("agent-pi")
   })
 })
 
@@ -288,7 +291,8 @@ describe("goal and progress", () => {
     expect(cardGoal(run({ id: "claude:a", name: "s-x", goal: "Ship the parser" }))).toBe("Ship the parser")
     expect(cardGoal(run({ id: "codex:b", name: "Fix login", goal: "Fix login" }))).toBeNull()
     expect(cardGoal(run({ id: "claude:c", name: "s-y", title: "Refactor auth" }))).toBe("Refactor auth")
-    expect(cardGoal(run({ id: "claude:d", title: "Only title" }))).toBeNull()
+    expect(cardGoal(run({ id: "claude:d", title: "Only title" }))).toBe("Only title")
+    expect(cardGoal(run({ id: "claude:e", name: "Same", title: "Same" }))).toBeNull()
   })
 
   it("shows the current step, else the summary, with the step count", () => {
@@ -378,5 +382,49 @@ describe("session map", () => {
         "- PR acme/api#7 (OPEN) created",
       ].join("\n"),
     )
+  })
+})
+
+describe("laneLinks", () => {
+  const ref = (n: number, state = "open") => ({
+    kind: "pr" as const,
+    repo: "OpenHackersClub/gctrl",
+    number: n,
+    url: `https://github.com/OpenHackersClub/gctrl/pull/${n}`,
+    roles: ["created"],
+    title: `PR ${n}`,
+    state,
+  })
+
+  it("lists each PR once at its newest time, newest first, without stale runs", () => {
+    const links = laneLinks([
+      run({ id: "claude:a", links: { refs: [ref(243, "merged")], reports: [], at: "2026-11-28T09:00:00Z" } }),
+      run({
+        id: "claude:b",
+        links: {
+          refs: [ref(247), ref(243, "merged")],
+          reports: [
+            { slug: "plan", url: "https://r.example/plan", unanswered: 2 },
+            { slug: "notes", path: "/tmp/notes.mdx", done: true },
+          ],
+          at: "2026-11-28T11:30:00.000Z",
+        },
+      }),
+      run({ id: "claude:c", stale: true, links: { refs: [ref(100)], reports: [], at: "2026-11-01T00:00:00Z" } }),
+      run({ id: "claude:d", links: { refs: [ref(245)], reports: [], at: "2026-11-28T10:00:00Z" } }),
+    ])
+    expect(links.map((l) => l.label)).toEqual(["PR gctrl#247", "PR gctrl#243", "plan", "notes", "PR gctrl#245"])
+    expect(links.find((l) => l.label === "PR gctrl#243")?.at).toBe("2026-11-28T11:30:00.000Z")
+    expect(links.find((l) => l.label === "plan")?.state).toBe("2 unanswered")
+    // A report with no https page has no link.
+    expect(links.find((l) => l.label === "notes")).toMatchObject({ url: null, state: "answered" })
+  })
+
+  it("puts them on the lane", () => {
+    const [lane] = buildLanes(
+      [run({ id: "claude:a", links: { refs: [ref(1)], reports: [], at: "2026-11-28T09:00:00Z" } })],
+      new Set(),
+    )
+    expect(lane.links.map((l) => l.key)).toEqual(["https://github.com/OpenHackersClub/gctrl/pull/1"])
   })
 })

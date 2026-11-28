@@ -290,6 +290,12 @@ export const api = {
         `/api/agents/${encodeURIComponent(id)}/open${opts?.dryRun ? "?dry_run=true" : ""}`,
         { method: "POST" },
       ),
+    /** Type `\N approve` into the run's iTerm2 session; 409 when the run is mid-turn. */
+    approve: (id: string, n: number) =>
+      request<AgentOpenResult>(`/api/agents/${encodeURIComponent(id)}/approve`, {
+        method: "POST",
+        body: JSON.stringify({ n }),
+      }),
     /** Resume `ids` as tabs of one new iTerm2 window on the active Space. */
     gather: (ids: string[], opts: { closeOld: boolean }) =>
       request<AgentGatherResult>(`/api/agents/gather`, {

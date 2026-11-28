@@ -86,6 +86,31 @@ export function AgentDetailPane({ run, refreshKey, now, busy, onClose, onOpen, o
   const active = steps.filter((s) => s.status === "in_progress").length
   const usage = formatUsage(run)
 
+  // Rows already approved, by `\N` and action: a new table that reuses the
+  // number for another action shows the button again.
+  const [sent, setSent] = useState<Set<string>>(new Set())
+  const [approving, setApproving] = useState<number | null>(null)
+  const idle = run.live?.status === "idle"
+
+  const approve = async (h: MapHandoff) => {
+    if (h.n == null) return
+    const n = h.n
+    setApproving(n)
+    try {
+      const r = await api.agents.approve(run.id, n)
+      if (r.action === "typed") {
+        setSent((s) => new Set(s).add(`${n}:${h.action}`))
+        onToast(`Sent \\${n} approve`, "success")
+      } else {
+        onToast(`No iTerm2 session on ${run.live?.tty ?? "its tty"}`, "error")
+      }
+    } catch (e) {
+      onToast((e instanceof Error ? e.message : String(e)).replace(/^\d{3}: /, ""), "error")
+    } finally {
+      setApproving(null)
+    }
+  }
+
   const copy = async () => {
     if (!map) return
     try {
@@ -100,7 +125,7 @@ export function AgentDetailPane({ run, refreshKey, now, busy, onClose, onOpen, o
     <aside
       data-testid="agent-detail-pane"
       aria-label={`Session map: ${cardHeadline(run)}`}
-      className="fixed right-0 top-0 bottom-0 z-40 w-[30rem] max-w-[92vw] bg-zinc-950 border-l border-zinc-800 shadow-2xl flex flex-col"
+      className="h-full w-[30rem] max-w-[70vw] shrink-0 bg-zinc-950 border-l border-zinc-800 flex flex-col"
     >
       <header className="px-4 py-3 border-b border-zinc-800 space-y-2">
         <div className="flex items-start gap-2">
@@ -196,10 +221,30 @@ export function AgentDetailPane({ run, refreshKey, now, busy, onClose, onOpen, o
                       >
                         {TYPE_CHIP[h.type].label}
                       </span>
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <p className="text-zinc-200 leading-snug">{h.action}</p>
                         {h.why && <p className="text-zinc-500 text-[11.5px] leading-snug">{h.why}</p>}
                       </div>
+                      {h.n != null && run.live && (
+                        sent.has(`${h.n}:${h.action}`) ? (
+                          <span className="text-[11px] font-mono text-emerald-400 shrink-0 h-fit py-0.5">sent ✓</span>
+                        ) : (
+                          <button
+                            type="button"
+                            data-testid={`approve-${h.n}`}
+                            disabled={!idle || approving !== null}
+                            onClick={() => approve(h)}
+                            title={
+                              idle
+                                ? `Type \\${h.n} approve into the iTerm2 session`
+                                : "The agent is mid-turn; approve once the turn ends"
+                            }
+                            className="shrink-0 h-fit px-2 py-0.5 text-[11px] font-mono border border-emerald-600/50 text-emerald-300 hover:bg-emerald-600/20 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            {approving === h.n ? "Sending…" : "Approve"}
+                          </button>
+                        )
+                      )}
                     </div>
                   ))}
                 </div>
