@@ -6,6 +6,11 @@
 //!   release is `iTerm2`.
 //! - There is no flat `select session id "<sid>"` form. Sessions are reached
 //!   via `windows → tabs → sessions` traversal, addressed by `unique ID`.
+//! - `unique ID` is the bare UUID. `$ITERM_SESSION_ID` prefixes it with the
+//!   pane position (`w0t1p0:<UUID>`), so the handler matches the part after
+//!   the colon.
+//! - iTerm2 is activated before the window is selected, so macOS moves to the
+//!   Space that holds it (see [`crate::focus_tty`]).
 //!
 //! The handler script below is invoked as ONE `-e` argv entry; the
 //! handler-call expression is a SECOND `-e`. The session ID is interpolated
@@ -25,7 +30,9 @@ on focus_iterm2_session(target_id)
       repeat with t in tabs of w
         repeat with s in sessions of t
           if unique ID of s is target_id then
-            select s
+            select w
+            tell t to select
+            tell s to select
             return "ok"
           end if
         end repeat
@@ -49,7 +56,7 @@ pub async fn focus(req: &FocusRequest) -> Result<FocusResponse, CommError> {
         timeout_ms: 2_000,
         target_label: "iTerm2",
     };
-    let call = format!(r#"focus_iterm2_session("{}")"#, sid);
+    let call = format!(r#"focus_iterm2_session("{}")"#, unique_id(sid));
     let out = osa.run(&[HANDLER_SCRIPT, &call]).await?;
 
     if out.exit_code == 0 {
@@ -69,6 +76,14 @@ pub async fn focus(req: &FocusRequest) -> Result<FocusResponse, CommError> {
     classify_error(out.exit_code, &out.stderr, "iTerm2")
 }
 
+/// The session's AppleScript `unique ID`: the UUID after the `w?t?p?:` pane
+/// prefix of `$ITERM_SESSION_ID`.
+fn unique_id(session_id: &str) -> &str {
+    session_id
+        .split_once(':')
+        .map_or(session_id, |(_, uuid)| uuid)
+}
+
 fn classify_error(
     exit_code: i32,
     stderr: &str,
@@ -80,6 +95,18 @@ fn classify_error(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unique_id_drops_pane_prefix() {
+        assert_eq!(
+            unique_id("w12t0p0:37465C2A-EA07-4BCF-B5E8-1527666EA4FF"),
+            "37465C2A-EA07-4BCF-B5E8-1527666EA4FF"
+        );
+        assert_eq!(
+            unique_id("37465C2A-EA07-4BCF-B5E8-1527666EA4FF"),
+            "37465C2A-EA07-4BCF-B5E8-1527666EA4FF"
+        );
+    }
 
     #[test]
     fn classify_automation_denied() {

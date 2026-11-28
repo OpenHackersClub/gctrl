@@ -4,6 +4,11 @@
 //! exposes `tty` on every session and Terminal.app on every tab. The tty
 //! reaches AppleScript as `item 1 of argv` after passing
 //! [`crate::validate::tty`].
+//!
+//! iTerm2 is activated before its window is selected. macOS moves to the
+//! Space holding a window only when the window is ordered front by the
+//! active app; selecting it first, while another app is frontmost, reorders
+//! the window on its own Space and `activate` then stays on the current one.
 
 use crate::error::CommError;
 use crate::model::FocusResponse;
@@ -19,10 +24,10 @@ on run argv
         repeat with t in tabs of w
           repeat with s in sessions of t
             if tty of s is target_tty then
+              activate
               select w
               tell t to select
               tell s to select
-              activate
               return "iterm2"
             end if
           end repeat
