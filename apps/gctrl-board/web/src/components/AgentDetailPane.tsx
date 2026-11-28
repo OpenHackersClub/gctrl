@@ -43,6 +43,10 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   )
 }
 
+function handoffKey(h: MapHandoff): string {
+  return JSON.stringify([h.n, h.who, h.type, h.action, h.why ?? null, h.pinned ?? false])
+}
+
 /**
  * The selected run's session map: goal, status, hand-offs, steps, GitHub refs
  * and reports, with Open in iTerm2. Spec:
@@ -86,8 +90,7 @@ export function AgentDetailPane({ run, refreshKey, now, busy, onClose, onOpen, o
   const active = steps.filter((s) => s.status === "in_progress").length
   const usage = formatUsage(run)
 
-  // Rows already approved, by `\N` and action: a new table that reuses the
-  // number for another action shows the button again.
+  // Every field identifies the displayed row, including reused numbers.
   const [sent, setSent] = useState<Set<string>>(new Set())
   const [approving, setApproving] = useState<number | null>(null)
   const idle = run.live?.status === "idle"
@@ -97,9 +100,9 @@ export function AgentDetailPane({ run, refreshKey, now, busy, onClose, onOpen, o
     const n = h.n
     setApproving(n)
     try {
-      const r = await api.agents.approve(run.id, n)
+      const r = await api.agents.approve(run.id, h)
       if (r.action === "typed") {
-        setSent((s) => new Set(s).add(`${n}:${h.action}`))
+        setSent((s) => new Set(s).add(handoffKey(h)))
         onToast(`Sent \\${n} approve`, "success")
       } else {
         onToast(`No iTerm2 session on ${run.live?.tty ?? "its tty"}`, "error")
@@ -226,7 +229,7 @@ export function AgentDetailPane({ run, refreshKey, now, busy, onClose, onOpen, o
                         {h.why && <p className="text-zinc-500 text-[11.5px] leading-snug">{h.why}</p>}
                       </div>
                       {h.n != null && run.live && (
-                        sent.has(`${h.n}:${h.action}`) ? (
+                        sent.has(handoffKey(h)) ? (
                           <span className="text-[11px] font-mono text-emerald-400 shrink-0 h-fit py-0.5">sent ✓</span>
                         ) : (
                           <button

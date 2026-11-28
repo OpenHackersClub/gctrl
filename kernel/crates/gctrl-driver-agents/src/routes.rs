@@ -2,7 +2,7 @@
 
 use crate::gather::{gather, GatherRequest};
 use crate::index::{launch_request, AgentIndex, ListOptions};
-use crate::model::{AgentRun, LiveStatus, OpenResponse};
+use crate::model::{AgentRun, LiveStatus, MapHandoff, OpenResponse};
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -158,19 +158,28 @@ async fn open(
 struct ApproveBody {
     /// The `\N` of the hand-off row being approved.
     n: u32,
+    /// The complete row the operator saw, compared after refresh.
+    expected: MapHandoff,
 }
 
 /// The tty and line that approve hand-off `n` of `run`, or why the run
 /// cannot take it. Only an idle run takes a typed answer: mid-turn, a
 /// permission or approval prompt can be open, and a typed `1` answers it.
-fn approve_target(run: &AgentRun, n: u32) -> Result<(String, String), (StatusCode, String)> {
+fn approve_target(
+    run: &AgentRun,
+    n: u32,
+    expected: &MapHandoff,
+) -> Result<(String, String), (StatusCode, String)> {
     let conflict = |m: String| Err((StatusCode::CONFLICT, m));
-    let has_row = run
+    let row = run
         .map
         .as_ref()
-        .is_some_and(|m| m.handoffs.iter().any(|h| h.n == Some(n)));
-    if !has_row {
+        .and_then(|m| m.handoffs.iter().find(|h| h.n == Some(n)));
+    let Some(row) = row else {
         return conflict(format!("hand-off \\{n} is no longer open"));
+    };
+    if row != expected {
+        return conflict(format!("hand-off \\{n} changed; refresh before approving"));
     }
     let Some(live) = &run.live else {
         return conflict("the session is not running".into());
@@ -199,7 +208,7 @@ async fn approve(
     let Some(run) = all.into_iter().find(|x| x.id == id) else {
         return (StatusCode::NOT_FOUND, "unknown run").into_response();
     };
-    let (tty, line) = match approve_target(&run, body.n) {
+    let (tty, line) = match approve_target(&run, body.n, &body.expected) {
         Ok(t) => t,
         Err(e) => return e.into_response(),
     };
@@ -554,20 +563,31 @@ mod tests {
     fn approves_an_open_row_of_an_idle_session_only() {
         let tty = Some("/dev/ttys004");
         let idle = run_with(Some(2), live(LiveStatus::Idle, tty));
+        let expected = |n| run_with(Some(n), None).map.unwrap().handoffs.remove(0);
         assert_eq!(
-            approve_target(&idle, 2),
+            approve_target(&idle, 2, &expected(2)),
             Ok(("/dev/ttys004".into(), "\\2 approve".into()))
         );
-        let refused = |run: &AgentRun, n: u32| approve_target(run, n).unwrap_err().1;
+        let refused = |run: &AgentRun, n: u32| approve_target(run, n, &expected(n)).unwrap_err().1;
         assert!(refused(&idle, 1).contains("no longer open"));
         assert!(refused(&run_with(None, live(LiveStatus::Idle, tty)), 1).contains("no longer open"));
         assert!(refused(&run_with(Some(1), None), 1).contains("not running"));
-        assert!(refused(&run_with(Some(1), live(LiveStatus::Idle, None)), 1).contains("no terminal"));
+        assert!(
+            refused(&run_with(Some(1), live(LiveStatus::Idle, None)), 1).contains("no terminal")
+        );
         for status in [LiveStatus::Busy, LiveStatus::Unknown] {
             let r = run_with(Some(1), live(status, tty));
-            assert_eq!(approve_target(&r, 1).unwrap_err().0, StatusCode::CONFLICT);
+            assert_eq!(
+                approve_target(&r, 1, &expected(1)).unwrap_err().0,
+                StatusCode::CONFLICT
+            );
             assert!(refused(&r, 1).contains("mid-turn"));
         }
+        let mut replaced = idle.clone();
+        replaced.map.as_mut().unwrap().handoffs[0].action = "Approve another change".into();
+        let error = approve_target(&replaced, 2, &expected(2)).unwrap_err();
+        assert_eq!(error.0, StatusCode::CONFLICT);
+        assert!(error.1.contains("changed"));
     }
 
     #[tokio::test]
@@ -595,19 +615,29 @@ mod tests {
         .unwrap();
         assert_eq!(r.status(), StatusCode::OK);
         let approve = format!("/api/agents/claude:{SID}/approve?dry_run=true");
-        let r = post(approve.clone(), serde_json::json!({ "n": 1 })).await.unwrap();
+        let stale = serde_json::json!({
+            "n": 1,
+            "expected": {"n": 1, "who": "operator", "type": "signoff", "action": "Approve an older action"}
+        });
+        let r = post(approve.clone(), stale).await.unwrap();
+        assert_eq!(r.status(), StatusCode::CONFLICT);
+        let body = r.into_body().collect().await.unwrap().to_bytes();
+        assert!(String::from_utf8_lossy(&body).contains("changed"));
+        let request_body = |n| {
+            serde_json::json!({"n": n, "expected": {
+                "n": n, "who": "operator", "type": "signoff", "action": "Merge #247"
+            }})
+        };
+        let r = post(approve.clone(), request_body(1)).await.unwrap();
         // The fake run has no process, so it is not running.
         assert_eq!(r.status(), StatusCode::CONFLICT);
         let body = r.into_body().collect().await.unwrap().to_bytes();
         assert!(String::from_utf8_lossy(&body).contains("not running"));
-        let r = post(approve, serde_json::json!({ "n": 2 })).await.unwrap();
+        let r = post(approve, request_body(2)).await.unwrap();
         assert_eq!(r.status(), StatusCode::CONFLICT);
-        let r = post(
-            "/api/agents/claude:nope/approve".into(),
-            serde_json::json!({ "n": 1 }),
-        )
-        .await
-        .unwrap();
+        let r = post("/api/agents/claude:nope/approve".into(), request_body(1))
+            .await
+            .unwrap();
         assert_eq!(r.status(), StatusCode::NOT_FOUND);
     }
 

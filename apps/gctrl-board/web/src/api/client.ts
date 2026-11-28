@@ -4,6 +4,7 @@ import type {
   AgentOpenResult,
   AgentRun,
   AgentRunsResponse,
+  MapHandoff,
   Issue,
   MoveIssueResult,
   Project,
@@ -291,10 +292,10 @@ export const api = {
         { method: "POST" },
       ),
     /** Type `\N approve` into the run's iTerm2 session; 409 when the run is mid-turn. */
-    approve: (id: string, n: number) =>
+    approve: (id: string, expected: MapHandoff) =>
       request<AgentOpenResult>(`/api/agents/${encodeURIComponent(id)}/approve`, {
         method: "POST",
-        body: JSON.stringify({ n }),
+        body: JSON.stringify({ n: expected.n, expected }),
       }),
     /** Resume `ids` as tabs of one new iTerm2 window on the active Space. */
     gather: (ids: string[], opts: { closeOld: boolean }) =>

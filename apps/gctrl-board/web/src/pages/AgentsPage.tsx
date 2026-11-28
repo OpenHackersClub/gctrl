@@ -335,6 +335,7 @@ export function AgentsPage({ onToast }: Props) {
         >
           {paneRun && (
             <AgentDetailPane
+              key={paneRun.id}
               run={paneRun}
               refreshKey={data?.generated_at ?? ""}
               now={now}

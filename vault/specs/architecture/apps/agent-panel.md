@@ -92,7 +92,7 @@ The index lives in kernel memory. It is built on a background thread at kernel s
 
 1. When the cwd exists, the key is the basename of `git remote get-url origin` without `.git`. Otherwise it is the basename of `git rev-parse --show-toplevel`. Otherwise it is the cwd basename. This is the rule in `shell/hooks/claude-code-inbox.sh`.
 2. A Codex thread with `git_origin_url` uses that URL directly.
-3. A cwd under `~/wt/<path>/<name>` resolves through `~/workspaces/<path>`, whether or not it still exists, and `<name>` is its worktree. When the cwd is gone, a cwd under `<repo>/.claude/worktrees/<name>` resolves through `<repo>`. Any other cwd resolves through its nearest existing ancestor.
+3. A cwd under `~/wt/<path>/<name>` MUST resolve through the canonical Git checkout at `~/workspaces/<path>`, including nested or removed cwd directories, and `<name>` MUST identify its worktree. When the cwd is gone, a cwd under `<repo>/.claude/worktrees/<name>` resolves through `<repo>`. Any other cwd resolves through its nearest existing ancestor.
 4. The key keeps only `[A-Za-z0-9._-]` and is cut to 64 characters.
 5. A cwd under `~/Documents`, `~/Desktop`, `~/Downloads` or `~/Library/Mobile Documents`, or on a volume other than the home directory's, is keyed by its directory name, with no git call. macOS guards those locations with a privacy prompt; a read inside them from the kernel raises the prompt and blocks until it is answered.
 6. A git call that takes longer than 3 s is abandoned and counts as no repository, so rule 1 falls back to the cwd basename.
@@ -142,7 +142,7 @@ The **Needs you** column is computed by the board. A live run is in Needs you wh
 | Not live and `cwd_exists = false` | 409 | `cwd_missing` |
 | Automation denied | 403 | From mac-comm |
 
-`POST /api/agents/{id}/approve?dry_run=false` with `{"n": 1}` types `\1 approve` and Return into the run's iTerm2 session, the operator's answer to hand-off row `\1`. The session stays where it is.
+`POST /api/agents/{id}/approve?dry_run=false` MUST receive `{"n": 1, "expected": <MapHandoff>}` with the complete displayed row. It types `\1 approve` and Return into the run's iTerm2 session, the operator's answer to hand-off row `\1`. The session stays where it is.
 
 | Case | Status | Body |
 | --- | --- | --- |
@@ -151,11 +151,12 @@ The **Needs you** column is computed by the board. A live run is in Needs you wh
 | `dry_run=true` | 200 | `{"action":"would_type","detail":"<tty>","command":"\\1 approve"}` |
 | Unknown id | 404 | `unknown run` |
 | The map has no hand-off with that `n` | 409 | `hand-off \1 is no longer open` |
+| The current row differs from `expected` | 409 | `hand-off \1 changed; refresh before approving` |
 | Not live, or live with no tty | 409 | `the session is not running` / `the session has no terminal` |
 | Live status `busy` or `unknown` | 409 | `the agent is mid-turn; approve once the turn ends` |
 
 1. Only an idle run takes the answer. Mid-turn, a permission or approval prompt can be open, and a typed `1` would answer the prompt instead.
-2. The kernel refreshes liveness and the map before it checks, so a row the agent's latest reply replaced returns 409.
+2. The kernel MUST refresh liveness and the map before checking. It MUST reject a row whose number, recipient, type, action, reason or pin state differs from `expected`, including a replacement that reuses the same number.
 3. The line and the Return go as two writes 0.3 s apart. A terminal UI that reads both in one chunk takes it for a paste and inserts the Return as a newline.
 4. The kernel composes the line from `n`; mac-comm accepts one line of printable ASCII (1 to 200 characters) and passes it to AppleScript as an `argv` item.
 
@@ -320,7 +321,7 @@ sequenceDiagram
    5. The last prompt appears only in the hover tooltip, with the goal, summary, cwd and resume command.
 5. **iTerm2 ↗** and the pane's terminal button call `POST /api/agents/{id}/open`, and a toast shows the result. The page polls every 5 s.
 6. A click on a card slides the **session-map pane** in at the right edge, beside the board: the board narrows to make room and the pane covers no card. The pane shows the goal (📌 when set with `/goal`, ⏸ with the reason while paused), status chip and summary, hand-offs grouped by recipient (operator first, `\N` or `→`), a progress bar and the step list, GitHub refs as links, reports, and the run's cwd, last prompt, model, usage, process and map source. **Go to iTerm2** (live) or **Resume in iTerm2** opens the terminal, **Copy map** copies the map as text in the mod's brief format, and Escape closes the pane. The pane re-reads `GET /api/agents/{id}` on every list poll.
-   On a live run, each numbered hand-off row has **Approve**, which calls `POST /api/agents/{id}/approve` with the row's `n`. It is disabled while the run is mid-turn, and the row shows **sent ✓** once the line is typed.
+   On a live run, each numbered hand-off row has **Approve**, which MUST call `POST /api/agents/{id}/approve` with the row's `n` and complete displayed row as `expected`. It is disabled while the run is mid-turn, and the row shows **sent ✓** once the line is typed. Selecting another run MUST reset the pane's map and approval state.
 7. Each card's **iTerm2 ↗** button focuses the live pane or resumes the run, without opening the session-map pane.
 8. **Select** switches the page to select mode: a click toggles a card's selection. **Gather N into a Space…** opens a dialog with the user desktops from `GET /api/macos/spaces` (the current one preselected), a preview of how each run moves, and **Close the panes they leave behind** (on by default).
 
