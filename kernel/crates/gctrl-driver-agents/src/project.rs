@@ -61,6 +61,16 @@ pub fn missing_cwd_candidate(home: &Path, cwd: &Path) -> Option<(PathBuf, Option
 /// the canonical checkout it was created from.
 fn wt_checkout(home: &Path, cwd: &Path) -> Option<(PathBuf, Option<String>)> {
     let rest = cwd.strip_prefix(home.join("wt")).ok()?;
+    let mut prefix = PathBuf::new();
+    let mut parts = rest.components();
+    while let Some(part) = parts.next() {
+        prefix.push(part);
+        let checkout = home.join("workspaces").join(&prefix);
+        if checkout.join(".git").exists() {
+            let name = parts.next()?.as_os_str().to_str()?.to_string();
+            return Some((checkout, Some(name)));
+        }
+    }
     let parent = rest.parent().filter(|p| !p.as_os_str().is_empty())?;
     Some((home.join("workspaces").join(parent), basename(cwd)))
 }
@@ -122,22 +132,13 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
     }
 }
 
-/// `url` of `[remote "origin"]` in a git config file.
-fn origin_from_config(config: &str) -> Option<String> {
-    let mut in_origin = false;
-    for line in config.lines() {
-        let t = line.trim();
-        if t.starts_with('[') {
-            in_origin = t == r#"[remote "origin"]"#;
-        } else if in_origin {
-            if let Some((k, v)) = t.split_once('=') {
-                if k.trim() == "url" {
-                    return Some(v.trim().to_string()).filter(|u| !u.is_empty());
-                }
-            }
-        }
-    }
-    None
+/// Git parses quoting, comments and continuations in the shared config.
+fn origin_from_config(common_dir: &Path) -> Option<String> {
+    git(
+        common_dir,
+        &["config", "--file", "config", "--get", "remote.origin.url"],
+    )
+    .filter(|url| !url.is_empty())
 }
 
 /// Folders macOS guards with a privacy prompt. Reading inside them raises
@@ -177,10 +178,7 @@ fn git_info(dir: &Path) -> GitInfo {
         }
         None => (None, false, None),
     };
-    // The origin is read from the shared config file: one process per repo.
-    let origin = common_dir
-        .and_then(|cd| std::fs::read_to_string(cd.join("config")).ok())
-        .and_then(|c| origin_from_config(&c));
+    let origin = common_dir.and_then(|cd| origin_from_config(&cd));
     GitInfo {
         toplevel,
         linked_worktree,
@@ -319,12 +317,35 @@ mod tests {
 
     #[test]
     fn reads_origin_from_git_config() {
+        let tmp = tempfile::tempdir().unwrap();
         let cfg = "[core]\n\tbare = false\n[remote \"upstream\"]\n\turl = git@github.com:up/x.git\n[remote \"origin\"]\n\turl = git@github.com:acme/payments.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n";
+        std::fs::write(tmp.path().join("config"), cfg).unwrap();
         assert_eq!(
-            origin_from_config(cfg).as_deref(),
+            origin_from_config(tmp.path()).as_deref(),
             Some("git@github.com:acme/payments.git")
         );
-        assert_eq!(origin_from_config("[core]\n"), None);
+        std::fs::write(tmp.path().join("config"), "[core]\n").unwrap();
+        assert_eq!(origin_from_config(tmp.path()), None);
+    }
+
+    #[test]
+    fn git_config_origin_obeys_quotes_comments_and_continuations() {
+        let tmp = tempfile::tempdir().unwrap();
+        for value in [
+            "\"https://github.com/acme/payments.git\"",
+            "git@github.com:acme/payments.git # primary",
+            "\"https://github.com/acme/\"\\\n\"payments.git\" ; primary",
+        ] {
+            let cfg = format!("[remote \"origin\"]\n\turl = {value}\n");
+            std::fs::write(tmp.path().join("config"), cfg).unwrap();
+            let origin = origin_from_config(tmp.path()).unwrap();
+            assert_eq!(
+                slug_from_origin(&origin).as_deref(),
+                Some("payments"),
+                "{value}"
+            );
+            assert!(!origin.contains(['"', '#', ';', '\n']));
+        }
     }
 
     #[test]
@@ -356,6 +377,14 @@ mod tests {
         let got = r.resolve(worktree.to_str().unwrap(), None);
         assert_eq!(got.key, "payments");
         assert_eq!(got.worktree.as_deref(), Some("fix-login"));
+
+        let nested = worktree.join("kernel/src");
+        std::fs::create_dir_all(&nested).unwrap();
+        for dir in [&nested, &worktree.join("removed/subdir")] {
+            let got = r.resolve(dir.to_str().unwrap(), None);
+            assert_eq!(got.key, "payments", "{}", dir.display());
+            assert_eq!(got.worktree.as_deref(), Some("fix-login"));
+        }
     }
 
     #[test]
