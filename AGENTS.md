@@ -81,7 +81,7 @@ apps/
 │       ├── WORKFLOW.md         # Board workflow (agent dispatch, review)
 │       ├── specs/              # Board-specific design specs
 │       └── BOARD/              # Board issues (BOARD-1.md, ...)
-├── gctrl-inbox/
+├── gctrl-inbox/                # Deprecated: no view; see its PRD
 │   └── vault/
 │       ├── PRD.md
 │       ├── ROADMAP.md

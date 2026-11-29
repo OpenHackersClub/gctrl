@@ -13,7 +13,6 @@ export type AnalyticsTab =
 
 export type Route =
   | { page: "board"; projectKey: string | null; view: BoardView }
-  | { page: "inbox"; threadId: string | null }
   | { page: "analytics"; tab: AnalyticsTab; sessionId: string | null }
   | { page: "settings"; section: "macos-spaces" }
   | { page: "schedule"; name: string | null; runId: string | null }
@@ -66,15 +65,10 @@ export function parseRoute(pathname: string): Route {
     return { page: "schedule", name: null, runId: null }
   }
 
-  // /inbox/:threadId
-  const inboxThread = pathname.match(/^\/inbox\/([^/]+)/)
-  if (inboxThread) {
-    return { page: "inbox", threadId: inboxThread[1] }
-  }
-
-  // /inbox
-  if (pathname === "/inbox" || pathname === "/inbox/") {
-    return { page: "inbox", threadId: null }
+  // /inbox and /inbox/:threadId — the inbox is deprecated (gctrl-inbox.md);
+  // its links open the agents board, whose Needs you column lists open requests.
+  if (/^\/inbox(\/|$)/.test(pathname)) {
+    return { page: "agents" }
   }
 
   // /projects/:key(/gantt)?

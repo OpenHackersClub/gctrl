@@ -1,5 +1,8 @@
 # gctrl-inbox Workflow
 
+> [!warning] Deprecated
+> The inbox has no view. The board's `/inbox` routes and `gctrl://inbox/...` links open the agents board, whose **Needs you** column lists runs waiting on the operator ([agent-panel.md](../../../vault/specs/architecture/apps/agent-panel.md)). The kernel keeps `/api/inbox/*` and the `inbox_*` tables, and the agents board still reads pending requests from them. No inbox work is scheduled.
+
 ## Message Lifecycle
 
 ```mermaid

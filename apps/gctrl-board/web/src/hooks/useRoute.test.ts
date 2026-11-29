@@ -47,15 +47,22 @@ describe("parseRoute — schedule routes (M1b)", () => {
     })
   })
 
+  it("sends deprecated inbox links to the agents board", () => {
+    expect(parseRoute("/inbox")).toEqual({ page: "agents" })
+    expect(parseRoute("/inbox/")).toEqual({ page: "agents" })
+    expect(parseRoute("/inbox/thread-123")).toEqual({ page: "agents" })
+    expect(parseRoute("/inboxes")).toEqual({
+      page: "board",
+      projectKey: null,
+      view: "kanban",
+    })
+  })
+
   it("regression: existing routes still parse after the schedule branch", () => {
     expect(parseRoute("/")).toEqual({
       page: "board",
       projectKey: null,
       view: "kanban",
-    })
-    expect(parseRoute("/inbox")).toEqual({
-      page: "inbox",
-      threadId: null,
     })
     expect(parseRoute("/analytics")).toEqual({
       page: "analytics",
