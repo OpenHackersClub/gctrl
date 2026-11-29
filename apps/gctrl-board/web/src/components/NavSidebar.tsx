@@ -3,7 +3,6 @@ import type { Route } from "../hooks/useRoute"
 interface NavSidebarProps {
   route: Route
   navigate: (path: string) => void
-  unreadCount: number
 }
 
 function BoardIcon({ active }: { active: boolean }) {
@@ -19,21 +18,6 @@ function BoardIcon({ active }: { active: boolean }) {
       <rect x="11" y="2" width="7" height="7" rx="1.5" />
       <rect x="2" y="11" width="7" height="7" rx="1.5" />
       <rect x="11" y="11" width="7" height="7" rx="1.5" />
-    </svg>
-  )
-}
-
-function InboxIcon({ active }: { active: boolean }) {
-  const color = active ? "text-emerald-400" : "text-zinc-500"
-  return (
-    <svg
-      className={`w-5 h-5 ${color} transition-colors duration-150`}
-      viewBox="0 0 20 20"
-      fill="currentColor"
-    >
-      {/* Envelope icon */}
-      <path d="M2 5a2 2 0 012-2h12a2 2 0 012 2v1.2l-8 4.8-8-4.8V5z" />
-      <path d="M2 8.2l8 4.8 8-4.8V15a2 2 0 01-2 2H4a2 2 0 01-2-2V8.2z" />
     </svg>
   )
 }
@@ -123,9 +107,8 @@ function GctlMark() {
   )
 }
 
-export function NavSidebar({ route, navigate, unreadCount }: NavSidebarProps) {
+export function NavSidebar({ route, navigate }: NavSidebarProps) {
   const isBoardActive = route.page === "board"
-  const isInboxActive = route.page === "inbox"
   const isAnalyticsActive = route.page === "analytics"
   const isScheduleActive = route.page === "schedule"
   const isAgentsActive = route.page === "agents"
@@ -141,21 +124,6 @@ export function NavSidebar({ route, navigate, unreadCount }: NavSidebarProps) {
         title="Board"
       >
         <BoardIcon active={isBoardActive} />
-      </button>
-
-      {/* Inbox nav item */}
-      <button
-        onClick={() => navigate("/inbox")}
-        className={`w-10 h-10 flex items-center justify-center rounded-md transition-all duration-150 cursor-pointer relative
-          ${isInboxActive ? "bg-emerald-500/10" : "hover:bg-zinc-800/60"}`}
-        title="Inbox"
-      >
-        <InboxIcon active={isInboxActive} />
-        {unreadCount > 0 && (
-          <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 flex items-center justify-center rounded-full bg-emerald-500 text-zinc-950 text-[10px] font-mono font-bold leading-none">
-            {unreadCount > 99 ? "99+" : unreadCount}
-          </span>
-        )}
       </button>
 
       {/* Analytics nav item */}

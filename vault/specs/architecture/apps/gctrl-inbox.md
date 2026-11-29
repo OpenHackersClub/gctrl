@@ -1,5 +1,8 @@
 # Application: gctrl-inbox (Human Action Center)
 
+> [!warning] Deprecated
+> The inbox has no view. The board's `/inbox` routes and `gctrl://inbox/...` links open the agents board, whose **Needs you** column lists runs waiting on the operator ([agent-panel.md](agent-panel.md)). The kernel keeps `/api/inbox/*` and the `inbox_*` tables, and the agents board still reads pending requests from them. No inbox work is scheduled.
+
 gctrl-inbox is a **native application** — the structured I/O channel between agents and humans. It aggregates requests, alerts, and notifications into context-grouped threads, enabling humans to triage and batch-act on agent needs without per-message context switching.
 
 Unix analogy: `/dev/tty` + `mail` + signal handling. Agents are processes that occasionally need human input (`read(stdin)`), guardrails emit signals (`SIGSTOP`), and the inbox is the terminal where the operator responds.

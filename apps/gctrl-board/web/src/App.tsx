@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useEffect } from "react"
+import { useState, useCallback, useRef } from "react"
 import { useProjects, useIssues } from "./hooks/useBoard"
 import { useProjectRoute } from "./hooks/useProjectRoute"
 import { useRoute } from "./hooks/useRoute"
@@ -9,14 +9,13 @@ import { IssueDetailPanel } from "./components/IssueDetailPanel"
 import { CreateIssueDialog } from "./components/CreateIssueDialog"
 import { ProjectSelector } from "./components/ProjectSelector"
 import { NavSidebar } from "./components/NavSidebar"
-import { InboxPage } from "./pages/InboxPage"
 import { AnalyticsPage } from "./pages/AnalyticsPage"
 import { SchedulePage } from "./pages/SchedulePage"
 import { MacosSpacesPage } from "./pages/MacosSpacesPage"
 import { AgentsPage } from "./pages/AgentsPage"
 import { api } from "./api/client"
 import type { DesktopShim } from "./lib/desktop-env"
-import type { Issue, InboxStats } from "./types"
+import type { Issue } from "./types"
 
 // Desktop-only: the preload bridge's window factory. Undefined on the web,
 // where the ProjectSelector simply doesn't render the affordance.
@@ -44,24 +43,8 @@ export function App() {
   const [selectedIssue, setSelectedIssue] = useState<Issue | null>(null)
   const [showCreateDialog, setShowCreateDialog] = useState(false)
   const [toasts, setToasts] = useState<Toast[]>([])
-  const [inboxStats, setInboxStats] = useState<InboxStats | null>(null)
   const issuesRef = useRef(issues)
   issuesRef.current = issues
-
-  // Fetch inbox unread count periodically
-  useEffect(() => {
-    let cancelled = false
-    const fetchStats = () => {
-      api.inbox.stats().then((stats) => {
-        if (!cancelled) setInboxStats(stats)
-      }).catch(() => {
-        // Inbox API may not be available yet — silently ignore
-      })
-    }
-    fetchStats()
-    const interval = setInterval(fetchStats, 30_000)
-    return () => { cancelled = true; clearInterval(interval) }
-  }, [])
 
   const addToast = useCallback((message: string, type: "error" | "success" = "error") => {
     const id = crypto.randomUUID()
@@ -236,9 +219,7 @@ export function App() {
   const selectedProject = projects.find((p) => p.id === selectedProjectId)
 
   const pageTitle =
-    route.page === "inbox"
-      ? "inbox"
-      : route.page === "analytics"
+    route.page === "analytics"
         ? "analytics"
         : route.page === "schedule"
           ? "schedule"
@@ -251,11 +232,7 @@ export function App() {
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-200 font-body grid-bg flex">
       {/* ── Nav Sidebar ── */}
-      <NavSidebar
-        route={route}
-        navigate={navigate}
-        unreadCount={inboxStats?.pending ?? 0}
-      />
+      <NavSidebar route={route} navigate={navigate} />
 
       {/* ── Main Content ── */}
       <div className="flex-1 flex flex-col min-w-0">
@@ -380,8 +357,6 @@ export function App() {
 
             {/* Dispatch is now automatic — no dialog needed */}
           </>
-        ) : route.page === "inbox" ? (
-          <InboxPage />
         ) : route.page === "schedule" ? (
           <SchedulePage route={route} navigate={navigate} />
         ) : route.page === "settings" ? (
