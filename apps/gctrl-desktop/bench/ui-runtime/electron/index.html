@@ -1,0 +1,22 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; style-src 'unsafe-inline'; script-src 'self' file:" />
+    <style>
+      body { margin: 0; background: #09090b; color: #e4e4e7; font: 12px -apple-system, system-ui, sans-serif; }
+      .lane { display: grid; grid-template-columns: 140px repeat(5, 1fr); gap: 8px; padding: 8px 12px; border-bottom: 1px solid #27272a; }
+      .key { font: 600 11px ui-monospace, monospace; color: #a1a1aa; }
+      .col { display: flex; flex-direction: column; gap: 6px; }
+      .card { border: 1px solid #27272a; border-left: 3px solid #52525b; border-radius: 6px; padding: 6px 8px; background: #18181b; }
+      .card.needs_you { border-left-color: #f43f5e; } .card.running { border-left-color: #fbbf24; } .card.idle { border-left-color: #34d399; }
+      .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .meta { color: #71717a; font: 10px ui-monospace, monospace; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .badge { display: inline-block; border: 1px solid #3f3f46; border-radius: 3px; padding: 0 3px; margin-right: 4px; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script src="render.js"></script>
+  </body>
+</html>

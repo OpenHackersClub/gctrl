@@ -121,6 +121,24 @@ Observe & Eval owns both the **substrate** (metrics, prompts, judges, datasets, 
 
 **Done when:** after a reboot, the `/agents` page lists every non-stale interactive run by project, and one click reopens a run in iTerm2 in its original directory.
 
+## Desktop on GPUI — Planned
+
+**Goal:** Replace the Electron desktop app with a native GPUI app at parity on every desktop view except the deprecated inbox, in one process. Specs: [gctrl-desktop-gpui.md](../architecture/apps/gctrl-desktop-gpui.md), [desktop-gpui.md](../implementation/apps/desktop-gpui.md); decision: [adr-desktop-gpui.md](../architecture/apps/adr-desktop-gpui.md).
+
+| Task | Description | Priority | Depends On | Issue |
+|------|-------------|----------|------------|-------|
+| Foundation | `apps/gctrl-desktop/native/` crate, `KernelClient`, routes, sidecar supervisor, status item under GPUI's run loop | P0 | — | [#250](https://github.com/OpenHackersClub/gctrl/issues/250) |
+| Native shell parity | Prevent-sleep status menu, `gctrl://` allowlist, Login Item, vault choice, menus, activation policy | P0 | Foundation | [#251](https://github.com/OpenHackersClub/gctrl/issues/251) |
+| Agents board view | `/agents` lanes, open and resume, gather, session-map pane, approve | P0 | Foundation | [#252](https://github.com/OpenHackersClub/gctrl/issues/252) |
+| Issue board view | Kanban, drag between columns, auto-dispatch, issue detail, create issue | P1 | Foundation | [#253](https://github.com/OpenHackersClub/gctrl/issues/253) |
+| Gantt view | Time axis, drag to reschedule, unscheduled tray | P2 | Issue board view | [#254](https://github.com/OpenHackersClub/gctrl/issues/254) |
+| Analytics views | Overview, Sessions with SSE, Usage, Evals, Contributions | P1 | Foundation | [#255](https://github.com/OpenHackersClub/gctrl/issues/255) |
+| Schedule and settings views | `/schedule` and `/settings/macos-spaces` | P1 | Foundation | [#256](https://github.com/OpenHackersClub/gctrl/issues/256) |
+| Packaging and updates | Universal2 bundle, signing, notarization, DMG, updater choice | P0 | Native shell parity | [#257](https://github.com/OpenHackersClub/gctrl/issues/257) |
+| Cutover | Parity and performance budgets met; Electron sources removed | P1 | All rows above | [#258](https://github.com/OpenHackersClub/gctrl/issues/258) |
+
+**Done when:** a fresh install of the GPUI `gctrl.app` keeps the operator's Login Item, URL handler and vault, every desktop view works, and the release build meets the budgets in desktop-gpui.md § Performance Budgets.
+
 ## Backlog (unprioritized)
 
 - Protobuf OTLP support (currently JSON only)

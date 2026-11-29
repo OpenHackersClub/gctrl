@@ -1,0 +1,47 @@
+{
+  "target": "electron-min",
+  "n": 500,
+  "updates": 20,
+  "virtual": false,
+  "close": false,
+  "runs": [
+    {
+      "update_ms": 32.7,
+      "update_p95_ms": 36,
+      "window_ms": 511,
+      "ready_ms": 640,
+      "footprint_mb": 196.0,
+      "rss_mb": 440.1,
+      "idle_cpu_pct": 0.15,
+      "procs": 4
+    },
+    {
+      "window_ms": 387,
+      "ready_ms": 511,
+      "footprint_mb": 133.1,
+      "rss_mb": 392.8,
+      "idle_cpu_pct": 0.0,
+      "procs": 4
+    },
+    {
+      "update_ms": 33.5,
+      "update_p95_ms": 37.4,
+      "window_ms": 363,
+      "ready_ms": 453,
+      "footprint_mb": 199.9,
+      "rss_mb": 444.7,
+      "idle_cpu_pct": 0.15,
+      "procs": 4
+    }
+  ],
+  "median": {
+    "update_ms": 33.1,
+    "update_p95_ms": 36.7,
+    "window_ms": 387,
+    "ready_ms": 511,
+    "footprint_mb": 196.0,
+    "rss_mb": 440.1,
+    "idle_cpu_pct": 0.15,
+    "procs": 4
+  }
+}

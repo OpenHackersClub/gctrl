@@ -1,0 +1,3 @@
+gpui/target/
+.build/
+__pycache__/

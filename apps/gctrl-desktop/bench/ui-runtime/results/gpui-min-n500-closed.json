@@ -1,0 +1,41 @@
+{
+  "target": "gpui-min",
+  "n": 500,
+  "updates": 0,
+  "virtual": false,
+  "close": true,
+  "runs": [
+    {
+      "window_ms": 313,
+      "ready_ms": 278,
+      "footprint_mb": 53.3,
+      "rss_mb": 104.7,
+      "idle_cpu_pct": 0.0,
+      "procs": 1
+    },
+    {
+      "window_ms": 320,
+      "ready_ms": 268,
+      "footprint_mb": 55.4,
+      "rss_mb": 105.3,
+      "idle_cpu_pct": 0.0,
+      "procs": 1
+    },
+    {
+      "window_ms": 310,
+      "ready_ms": 258,
+      "footprint_mb": 53.8,
+      "rss_mb": 105.3,
+      "idle_cpu_pct": 0.0,
+      "procs": 1
+    }
+  ],
+  "median": {
+    "window_ms": 313,
+    "ready_ms": 268,
+    "footprint_mb": 53.8,
+    "rss_mb": 105.3,
+    "idle_cpu_pct": 0.0,
+    "procs": 1
+  }
+}
