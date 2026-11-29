@@ -17,70 +17,94 @@
 
 Build the desktop app as a native GPUI app (`gpui-component =0.11.0`, which pins `gpui-pre =0.3.14`) with a native view for every desktop route except the inbox. The board SPA stays the UI of the web and cloud modes. Electron sources are removed at the cutover slice ([#258](https://github.com/OpenHackersClub/gctrl/issues/258)), after the GPUI build meets the parity and performance budgets in [desktop-gpui.md](../../implementation/apps/desktop-gpui.md).
 
+TODO(operator): confirm GPUI over Dioxus Desktop. With the window closed the two use 54 MB and 57 MB ([§ Criteria](#criteria)), so resident cost no longer separates them; the choice is GPUI's lead with a window open and on launch, against Dioxus Desktop's HTML and CSS views and its built-in status item and bundler. The specs and slices assume GPUI until this is resolved.
+
 ## Options Considered
 
 | Option | Buys | Costs |
 | --- | --- | --- |
-| Keep Electron | One UI codebase for desktop, web and cloud; no migration | Four processes and the memory measured below for a resident app; V8 JIT entitlements; a 414 MB Electron framework in the bundle |
-| GPUI native (chosen) | One process; lowest measured memory and launch time; no JavaScript runtime or JIT entitlements; Rust in both kernel and desktop | A second UI codebase: about 7,000 lines of SPA pages and components (excluding the inbox) are reimplemented, and later view changes are made twice; pre-1.0 framework tied to Zed, with breaking changes between snapshots; no status-item API and no built-in text input, filled by `tray-icon` and `gpui-component`; builds need full Xcode and Metal |
-| Tauri 2 (WKWebView + SPA) | Keeps one UI codebase; smaller framework than Electron | WKWebView runs its own WebContent, Networking and GPU processes, so the app stays multi-process; WebKit is a second engine the SPA's drag-and-drop and SSE code must be tested on; not measured here, so its memory win over Electron is unquantified |
-| GPUI shell + embedded web view (`gpui-webview` over Wry) | Native status item and windows with the SPA reused inside | `gpui-webview` 0.11 calls itself experimental, and without `gpui-fast` the web view covers GPUI popovers and menus; the WebKit processes return, giving up the memory result that motivates the change |
+| Keep Electron | One UI codebase for desktop, web and cloud; no migration | The most memory with no window (89 MB, 3 processes); V8 JIT entitlements; a 414 MB Electron framework in the bundle |
+| GPUI native (proposed) | One process; least memory with no window (54 MB); one Metal renderer with no GPU-memory spikes in any run | A second UI codebase: about 7,000 lines of SPA pages and components (excluding the inbox) are reimplemented, and later view changes are made twice; pre-1.0 framework tied to Zed, with breaking changes between snapshots; no status-item API and no built-in text input, filled by `tray-icon` and `gpui-component`; builds need full Xcode and Metal; 0.3–0.5 % idle CPU with a window open |
+| Dioxus Desktop 0.7 (Rust components, WKWebView via wry 0.53) | Views are HTML and CSS, so the SPA's markup and Tailwind classes port with little change; the same components can target Dioxus's web renderer, so desktop and web could share one Rust codebase; status item (`tray-icon` re-export), menus (`muda`), multiple windows, global shortcuts and `dx bundle` with `codesign` and `notarytool` are built in; WebKit supplies text input and IME | Four processes with a window open (app, WebContent, GPU, Networking) and three with it closed; the slowest launch at 500 cards (641 ms); DOM edits cross a localhost WebSocket; open-URL events arrive only through tao's `Event::Opened` in a custom event handler, and cold-launch delivery is unverified; sharing a codebase with web means rewriting the SPA too |
+| Dioxus Native 0.7 (Blitz 0.2, Vello on wgpu) | One process with no web view; HTML and CSS views | Blitz 0.2 describes itself as pre-alpha; no drag, wheel or focus events; no status item, menu or multi-window API; the most memory measured (240 MB at 500 cards, 176 MB of it GPU memory) and the slowest at 5,000 cards (1,152 ms) |
+| egui (eframe 0.37, wgpu) | Least memory and fastest launch with a window open (64 MB, 325 ms); 0.0 % idle CPU; built-in text input, in-app drag and drop, tables, virtualized lists and AccessKit | winit 0.30 has no open-URL event and panics if its app delegate is replaced, so receiving `gctrl://` links and the link router's URLs ([#228](https://github.com/OpenHackersClub/gctrl/issues/228)) needs an unverified Apple Event handler; eframe exits when its window closes, so a menu-bar app hides the window instead; no CSS, and a native look is a non-goal; no status item, Login Item or notifications; occasional GPU-memory spikes (3 of 15 launch runs) |
+| Tauri 2 (WKWebView + SPA) | Keeps one UI codebase; smaller framework than Electron | Same WKWebView process model as Dioxus Desktop, so the app stays multi-process; WebKit is a second engine the SPA's drag-and-drop and SSE code must be tested on; not measured, with Dioxus Desktop as the closest measured proxy |
+| GPUI shell + embedded web view (`gpui-webview` over Wry) | Native status item and windows with the SPA reused inside | `gpui-webview` 0.11 calls itself experimental, and without `gpui-fast` the web view covers GPUI popovers and menus; the WebKit processes return, giving up GPUI's process and memory result |
 
 ## Criteria
 
-1. **Resident cost** (deciding): memory summed over all app processes, process count and idle CPU, because the app runs from login to logout.
+1. **Resident cost** (deciding): memory summed over all app processes, process count and idle CPU, because the app runs from login to logout, mostly with no window open.
 2. **Launch to content**: exec to the first frame that shows data.
 3. **Maintenance**: how many UI codebases, and how often the framework breaks.
-4. **macOS coverage**: status item, URL scheme, Login Item, activation policy, menus, notifications, accessibility.
+4. **macOS coverage**: status item, open-URL events, Login Item, activation policy, menus, notifications, accessibility.
 
-Measured in [§ Benchmark](#benchmark):
+Measured in [§ Benchmark](#benchmark) at 500 cards:
 
-- **Criterion 1:** GPUI uses 35 MB less with no window (54 MB against 89 MB) and 68 MB less with a 500-card board open (72 MB against 140 MB), in one process instead of three or four. Electron idles lower with a window open (0.2 % against 0.5 % of a core); with no window both idle at 0.0 %.
-- **Criterion 2:** GPUI paints a 500-card board 230 ms sooner (350 ms against 580 ms). Refreshing that board takes the same time in both (33 ms and 37 ms).
-- **Criterion 3:** Electron wins; GPUI adds a second UI codebase.
-- **Criterion 4:** GPUI covers it with two additions: `tray-icon` for the status item and `gpui-component` for text input.
+| Criterion | Electron | GPUI | egui | Dioxus Desktop | Dioxus Native |
+| --- | --- | --- | --- | --- | --- |
+| 1. Window closed | 89 MB, 3 processes | 54 MB, 1 | 65 MB, 1 (hidden) | 57 MB, 3 | not supported |
+| 1. Window open | 140 MB, 4, 0.2 % CPU | 72 MB, 1, 0.5 % | 64 MB, 1, 0.0 % | 97 MB, 4, 0.2 % | 240 MB, 1, 0.0 % |
+| 2. Launch to first frame | 580 ms | 350 ms | 325 ms | 641 ms | 512 ms (commit) |
+| 3. UI codebases | 1 | 2 | 2 | 2, or 1 if the web moves to Dioxus | 2 |
+| 3. Framework status | Stable | Pre-1.0 snapshot tied to Zed | 0.x, breaking releases | 0.7 stable, 0.8 alpha | Pre-alpha |
+| 4. Gaps for gctrl | None | Status item, Login Item | Open-URL events, status item, Login Item, notifications, windowless mode | Login Item, notifications; cold-launch URL delivery unverified | Drag, wheel and focus events; status item, menus, windows |
 
-Criterion 1 decides, because its cost recurs for every hour the operator is logged in, while the second codebase costs effort per view change. The margin is tens of megabytes, not hundreds, so the decision depends on the second codebase staying cheap: if each desktop view change routinely needs a matching SPA change, criterion 3 outweighs the memory saving, and this ADR should be revisited.
+- Dioxus Native fails criterion 4: without drag events and a multi-window API it cannot host the boards.
+- egui fails criterion 4 on open-URL events. The link router ([#228](https://github.com/OpenHackersClub/gctrl/issues/228)) makes gctrl-desktop the default browser, so the app must receive every URL macOS opens.
+- Electron loses criterion 1 to every Rust option except Dioxus Native.
+- GPUI and Dioxus Desktop tie on criterion 1 with the window closed (54 MB and 57 MB). GPUI leads with a window open (72 MB in 1 process against 97 MB in 4) and on criterion 2 (350 ms against 641 ms). Dioxus Desktop leads on criterion 3, through HTML and CSS views and a possible single codebase with the web, and on criterion 4, through its built-in status item and bundler.
+
+The proposal stays GPUI on the window-open and launch margins. The TODO in [§ Decision](#decision) holds it open, because criterion 1, which was meant to decide, no longer separates GPUI from Dioxus Desktop.
 
 ## Benchmark
 
-The harness is [`apps/gctrl-desktop/bench/ui-runtime/`](../../../../apps/gctrl-desktop/bench/ui-runtime/README.md); raw runs are in its `results/`. Both minimal apps render the same synthetic agents board (8 project lanes × 5 state columns of cards) with no kernel traffic. Memory is `phys_footprint` summed over every process of the app. Machine: Apple M3 Ultra, 96 GiB, macOS 26.2; Electron 34.5.8; GPUI `gpui` 0.2.2 from crates.io with `runtime_shaders`.
+The harness is [`apps/gctrl-desktop/bench/ui-runtime/`](../../../../apps/gctrl-desktop/bench/ui-runtime/README.md); raw runs are in its `results/`. Every app renders the same synthetic agents board (8 project lanes × 5 state columns of cards) with no kernel traffic. Memory is `phys_footprint` summed over every process of the app, including the WKWebView processes that launchd starts for Dioxus Desktop. Machine: Apple M3 Ultra, 96 GiB, macOS 26.2. Versions: Electron 34.5.8; `gpui` 0.2.2 with `runtime_shaders`; eframe 0.37.0 on wgpu; Dioxus 0.7.10 with the `desktop` (wry 0.53, WKWebView) and `native` (Blitz 0.2, Vello) renderers.
 
-**Launch and resident cost, window open** (median of 5 cold starts):
+**500 cards** (median of 5 cold starts; window closed and refresh: median of 3):
 
-| Cards | Launch to painted board, Electron | GPUI | Memory, Electron | GPUI | Processes, Electron | GPUI | Idle CPU, Electron | GPUI |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 50 | 580 ms | 314 ms | 187 MB | 48 MB | 4 | 1 | 0.2 % | 0.5 % |
-| 500 | 580 ms | 350 ms | 140 MB | 72 MB | 4 | 1 | 0.2 % | 0.5 % |
-| 5,000 | 726 ms | 779 ms | 284 MB | 261 MB | 4 | 1 | 0.2 % | 0.45 % |
-| 5,000, GPUI `uniform_list` (refresh series, 3 runs) | — | 243 ms | — | 59 MB | — | 1 | — | 0.3 % |
+| | Electron | GPUI | egui | Dioxus Desktop | Dioxus Native |
+| --- | --- | --- | --- | --- | --- |
+| Launch to first painted frame | 580 ms | 350 ms | 325 ms | 641 ms | 512 ms ¹ |
+| Memory, window open | 140 MB | 72 MB | 64 MB | 97 MB | 240 MB ² |
+| Processes, window open | 4 | 1 | 1 | 4 | 1 |
+| Idle CPU, window open | 0.2 % | 0.5 % | 0.0 % | 0.2 % | 0.0 % |
+| Memory, window closed | 89 MB, 3 processes | 54 MB | 65 MB ³ | 57 MB, 3 processes | — |
+| Full refresh, p95 | 37 ms | 40 ms | 8 ms ⁴ | 54 ms | — ¹ |
+| Binary or framework size | 414 MB framework | 5.6 MB | 14.4 MB | 5.5 MB | 26.7 MB |
 
-**Resident cost, window closed** (500 cards rendered, window closed, sampled 5 s later; median of 3): Electron 89 MB in 3 processes, GPUI 54 MB in 1 process. Both use 0.0 % CPU.
+1. Dioxus Native has no paint hook, so its launch is measured to the first commit, before layout and paint, and its refresh is not measurable.
+2. 176 MB of it is GPU memory ("Owned physical footprint (unmapped) (graphics)" in `footprint`) allocated by the Vello renderer.
+3. eframe exits when its root window closes; this is the window hidden, the windowless state an eframe menu-bar app uses.
+4. eframe starts the next frame as soon as a repaint is requested rather than on the display's refresh, so its refresh time excludes the wait for the next display frame (up to 8–17 ms) that the other apps include.
 
-**Refresh** (the whole board replaced 20 times, 250 ms apart, as the agents-board poll does; median and p95 of each run's samples, median of 3 runs; timed from data change to the frame after it paints):
+**Launch and memory by board size** (launch ms / memory MB, window open, median of 5):
 
-| Cards | Electron | GPUI | Memory after 20 refreshes, Electron | GPUI |
-| --- | --- | --- | --- | --- |
-| 500 | 33 ms (p95 37) | 37 ms (p95 40) | 196 MB | 75 MB |
-| 5,000 | 336 ms (p95 375) | 289 ms (p95 295) | 694 MB | 283 MB |
-| 5,000, GPUI `uniform_list` | — | 18 ms (p95 20) | — | 59 MB |
+| Cards | Electron | GPUI | egui | Dioxus Desktop | Dioxus Native |
+| --- | --- | --- | --- | --- | --- |
+| 50 | 580 / 187 | 314 / 48 | 304 / 51 | 585 / 79 | 467 / 226 |
+| 500 | 580 / 140 | 350 / 72 | 325 / 64 | 641 / 97 | 512 / 240 |
+| 5,000 | 726 / 284 | 779 / 261 | 472 / 154 | 773 / 185 | 1,152 / 325 |
+| 5,000, virtualized list (median of 3) | — | 243 / 59 | 281 / 62 | — | — |
 
-**Reference, the installed `gctrl.app`** (Electron with the React SPA on its default route; median of 3): first window 592 ms, 147 MB in 4 processes, 0.65 % idle CPU. The bundle is 564 MB, of which the Electron framework is 414 MB and the kernel 145 MB. The GPUI benchmark binary is 5.6 MB.
+**Refresh at 5,000 cards** (the whole board replaced 20 times, 250 ms apart, as the agents-board poll does; median and p95, median of 3 runs): Electron 336 ms (p95 375), GPUI 289 ms (295), Dioxus Desktop 150 ms (153), egui 69 ms (72) ⁴. With virtualized lists: GPUI 18 ms (20), egui 3.6 ms (3.9) ⁴. Memory after the 20 refreshes: Electron 694 MB, GPUI 283 MB, Dioxus Desktop 186 MB, egui 146 MB.
+
+**Reference, the installed `gctrl.app`** (Electron with the React SPA on its default route; median of 3): first window 592 ms, 147 MB in 4 processes, 0.65 % idle CPU. The bundle is 564 MB, of which the Electron framework is 414 MB and the kernel 145 MB.
 
 Reading the numbers:
 
-- GPUI rebuilds its element tree every frame, while Chromium keeps its layout. With 5,000 cards built as elements, GPUI loses its launch lead and most of its memory lead. With `uniform_list` it builds only visible rows and stays at 243 ms and 59 MB. [desktop-gpui.md § Views](../../implementation/apps/desktop-gpui.md#views) therefore requires virtualized lists for long lanes and session lists.
-- With a window open, GPUI idles at 0.3–0.5 % of a core against Electron's 0.2 %, because its display link runs a frame callback every vsync. With the window closed, both idle at 0.0 %.
-- Electron uses more memory at 50 cards (187 MB) than at 500 (140 MB). The ranges are tight in both series (185.6–187.4 MB and 139.3–141.8 MB), so this is reproducible, not noise; the cause is unmeasured.
-- Electron's memory after 20 full refreshes at 5,000 cards (694 MB) includes garbage V8 has not yet collected. GPUI's memory does not grow across refreshes.
+- GPUI and egui both rebuild their UI every frame. Unvirtualized, egui lays out 5,000 cards in 472 ms and 154 MB against GPUI's 779 ms and 261 MB. With virtualized lists the two are within 40 ms and 3 MB. [desktop-gpui.md § Views](../../implementation/apps/desktop-gpui.md#views) requires virtualized lists for long lanes and session lists.
+- Five of the 45 launch runs on wgpu or WebKit renderers jumped to 520–994 MB: egui 3 of 15, Dioxus Native 1 of 15 and Dioxus Desktop 1 of 15. In the egui and Dioxus Native spikes the extra memory is GPU memory (724 MB in one egui run); the Dioxus Desktop spike was not broken down. The medians above include those runs; the ranges are in `results/`. GPUI, which draws with Metal directly, had none in 27 runs.
+- With the window closed, WebKit's WebContent process exits, and Dioxus Desktop keeps its GPU and Networking processes, as Electron keeps its GPU and network helpers.
+- With a window open, GPUI idles at 0.3–0.5 % of a core because its display link runs a frame callback every vsync. egui repaints only on input and idles at 0.0 %. A hidden eframe window wakes every 10 ms according to its source, which stays below the sampler's 0.05 % resolution over 20 s.
+- Electron uses more memory at 50 cards (187 MB) than at 500 (140 MB), with tight ranges in both series (185.6–187.4 MB and 139.3–141.8 MB); the cause is unmeasured. Its 694 MB after 20 refreshes at 5,000 cards includes garbage V8 has not yet collected.
 
 Limits of the measurement:
 
 - One machine. Memory pressure, display refresh rate and GPU differ on smaller Macs, and none of that is measured here.
-- The minimal Electron app renders plain DOM without React; the installed app with React measures 147 MB, above the minimal app's 140 MB.
-- The GPUI app compiles its Metal shaders at launch (`runtime_shaders`), so its launch times include shader compilation; release builds precompile shaders.
-- The benchmark uses `gpui` 0.2.2. The specified stack, `gpui-component` 0.11 on `gpui-pre` 0.3.14, is unmeasured; the foundation slice re-runs the harness on it.
-- `window_ms` (first on-screen window) is in the raw results but omitted above. For GPUI the window server reports the window after its first present, later than `READY`, so launch-to-paint is the comparable figure.
+- The minimal Electron app renders plain DOM without React and replaces the DOM on refresh. Dioxus diffs its virtual DOM, so its refresh changes only the titles. GPUI and egui rebuild every element by design.
+- The GPUI app compiles its Metal shaders at launch (`runtime_shaders`); release builds precompile them. The benchmark uses `gpui` 0.2.2, while the specified stack is `gpui-component` 0.11 on `gpui-pre` 0.3.14, which the foundation slice re-measures.
+- Dioxus Native's launch stops at the first commit (footnote 1), and egui's refresh excludes the display wait (footnote 4); neither is directly comparable on those rows.
+- `window_ms` (first on-screen window) is in the raw results but omitted above, because the window server reports some windows after their first present, later than the app's own paint signal.
 
 ## Consequences
 

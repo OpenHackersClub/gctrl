@@ -1,7 +1,7 @@
 """UI-runtime benchmark: cold start, memory and idle CPU per target.
 
 Usage:
-  python3 run.py --target electron-min|gpui-min|gctrl-app --n 500 --runs 5 [--updates K] [--virtual] [--close] [--out results.json]
+  python3 run.py --target electron-min|gpui-min|egui-min|dioxus-desktop|dioxus-native|gctrl-app --n 500 --runs 5 [--updates K] [--virtual] [--close] [--out results.json]
 
 Per run:
   window_ms   exec -> first on-screen layer-0 window owned by the app (winwait)
@@ -10,11 +10,14 @@ Per run:
   footprint   sum of phys_footprint over the app's process tree, 5 s after ready
   rss         sum of RSS over the same processes
   idle_cpu    CPU seconds the tree uses over the next 20 s, as % of one core
-  procs       number of processes in the tree
+  procs       number of processes in the tree. For dioxus-desktop this adds
+              the WKWebView XPC processes (com.apple.WebKit.*) that start
+              after launch: launchd spawns them, so they are not children
   update_ms   with --updates K: median and p95 of K full re-renders, each timed
               from data change to the frame after it paints; footprint, rss and
               idle_cpu are then sampled after the updates finish
-  --virtual   gpui-min only: render the board through one uniform_list
+  --virtual   gpui-min and egui-min: render the board through one virtualized
+              list of rows (uniform_list, ScrollArea::show_rows)
   --close     the app closes its window after the run and keeps running;
               footprint, rss, idle_cpu and procs are sampled 5 s after that,
               the state a menu-bar app spends most of its time in
@@ -37,6 +40,10 @@ HERE = Path(__file__).resolve().parent
 REPO_DESKTOP = HERE.parent.parent
 ELECTRON = REPO_DESKTOP / "node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
 GPUI_BIN = HERE / "gpui/target/release/gpui-bench"
+EGUI_BIN = HERE / "egui/target/release/egui-bench"
+DIOXUS_DESKTOP = HERE / "dioxus/target/desktop/release/dioxus-bench"
+DIOXUS_NATIVE = HERE / "dioxus/target/native/release/dioxus-bench"
+WEBVIEW_TARGETS = {"dioxus-desktop"}
 GCTRL_APP = Path("/Applications/gctrl.app/Contents/MacOS/gctrl")
 SETTLE_S = 5
 IDLE_S = 20
@@ -53,6 +60,16 @@ def tree(pid: int) -> list[int]:
         kids = [int(x) for x in out.split()]
         pids += kids
         frontier += kids
+    return pids
+
+
+def webkit_pids() -> set[int]:
+    out = subprocess.run(["ps", "-axww", "-o", "pid=,comm="], capture_output=True, text=True).stdout
+    pids = set()
+    for line in out.splitlines():
+        pid, _, comm = line.strip().partition(" ")
+        if "com.apple.WebKit." in comm:
+            pids.add(int(pid))
     return pids
 
 
@@ -84,6 +101,12 @@ def command(target: str, fixture_dir: Path, updates: int, virtual: bool, close: 
         return [str(ELECTRON), str(HERE / "electron/main.cjs"), *flag, str(fixture_dir)]
     if target == "gpui-min":
         return [str(GPUI_BIN), *flag, *(["--virtual"] if virtual else []), str(fixture_dir / "fixture.json")]
+    if target == "egui-min":
+        return [str(EGUI_BIN), *flag, *(["--virtual"] if virtual else []), str(fixture_dir / "fixture.json")]
+    if target == "dioxus-desktop":
+        return [str(DIOXUS_DESKTOP), *flag, str(fixture_dir / "fixture.json")]
+    if target == "dioxus-native":
+        return [str(DIOXUS_NATIVE), *flag, str(fixture_dir / "fixture.json")]
     if target == "gctrl-app":
         return [str(GCTRL_APP)]
     raise SystemExit(f"unknown target {target}")
@@ -96,6 +119,7 @@ def percentile(vals: list[float], q: float) -> float:
 
 def one_run(target: str, fixture_dir: Path, updates: int, virtual: bool = False, close: bool = False) -> dict:
     winwait = HERE / ".build/winwait"
+    webkit_before = webkit_pids() if target in WEBVIEW_TARGETS else set()
     start = now_ms()
     proc = subprocess.Popen(command(target, fixture_dir, updates, virtual, close), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     ww = subprocess.Popen([str(winwait), str(proc.pid), "30000"], stdout=subprocess.PIPE, text=True)
@@ -132,12 +156,13 @@ def one_run(target: str, fixture_dir: Path, updates: int, virtual: bool = False,
             time.sleep(0.05)
 
     time.sleep(SETTLE_S)
-    pids = tree(proc.pid)
+    webview = sorted(webkit_pids() - webkit_before) if target in WEBVIEW_TARGETS else []
+    pids = tree(proc.pid) + webview
     foot = sum(footprint_bytes(p) for p in pids)
     rss = sum(int(x) for x in ps_field(pids, "rss")) * 1024
     cpu0 = cpu_seconds(pids)
     time.sleep(IDLE_S)
-    pids_after = tree(proc.pid)
+    pids_after = tree(proc.pid) + [p for p in webview if p in webkit_pids()]
     cpu1 = cpu_seconds(pids_after)
 
     for p in reversed(pids_after):

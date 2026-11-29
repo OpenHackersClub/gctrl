@@ -1,3 +1,5 @@
 gpui/target/
+egui/target/
+dioxus/target/
 .build/
 __pycache__/

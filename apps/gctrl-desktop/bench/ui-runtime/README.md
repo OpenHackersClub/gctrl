@@ -1,6 +1,6 @@
 # UI-runtime benchmark
 
-Cold start, memory and idle CPU of the same agents-board screen in Electron and in GPUI, plus the installed `gctrl.app` as a reference. Results and their reading live in [adr-desktop-gpui.md § Benchmark](../../../../vault/specs/architecture/apps/adr-desktop-gpui.md#benchmark).
+Cold start, memory, idle CPU and refresh latency of the same agents-board screen in Electron, GPUI, egui, Dioxus Desktop and Dioxus Native, plus the installed `gctrl.app` as a reference. Results and their reading live in [adr-desktop-gpui.md § Benchmark](../../../../vault/specs/architecture/apps/adr-desktop-gpui.md#benchmark).
 
 ## Targets
 
@@ -8,9 +8,12 @@ Cold start, memory and idle CPU of the same agents-board screen in Electron and 
 | --- | --- |
 | `electron-min` | `electron/main.cjs`: one `BrowserWindow`, the fixture rendered as plain DOM by `electron/render.js` (no React) |
 | `gpui-min` | `gpui/`: one GPUI window, the same lanes and cards as GPUI elements, nothing virtualized |
+| `egui-min` | `egui/`: one eframe window (wgpu renderer), the same lanes and cards as egui widgets |
+| `dioxus-desktop` | `dioxus/` built with `--features desktop`: Dioxus components in a WKWebView, the same markup and CSS as the Electron page. Memory includes the WebKit processes launchd starts after launch (`com.apple.WebKit.*`). |
+| `dioxus-native` | `dioxus/` built with `--features native`: the same components on the Blitz renderer. It has no paint hook, so `READY` marks the first commit. |
 | `gctrl-app` | `/Applications/gctrl.app` as installed, on its default route. It has no paint hook, so only `window_ms` and the resource metrics apply. |
 
-Both minimal targets read a synthetic fixture from `fixture.py`: N runs over 8 projects and 5 state columns. No kernel is involved.
+Every minimal target reads a synthetic fixture from `fixture.py`: N runs over 8 projects and 5 state columns. No kernel is involved.
 
 ## Metrics
 
@@ -27,8 +30,8 @@ Both minimal targets read a synthetic fixture from `fixture.py`: N runs over 8 p
 | Flag | Effect |
 | --- | --- |
 | `--updates K` | Replace the whole board K times after the first paint, as an agents-board poll does |
-| `--virtual` | `gpui-min` only: render through one `uniform_list` of rows, so only visible rows are built |
-| `--close` | Close the window after the run; the app keeps running, as a menu-bar app does with no window. Resource metrics are sampled 5 s later. |
+| `--virtual` | `gpui-min` and `egui-min`: render through one virtualized list of rows (`uniform_list`, `ScrollArea::show_rows`) |
+| `--close` | Close the window after the run (eframe: hide it); the app keeps running, as a menu-bar app does with no window. Resource metrics are sampled 5 s later. Not supported by `dioxus-native`. |
 
 ## Run
 
@@ -37,6 +40,9 @@ Both minimal targets read a synthetic fixture from `fixture.py`: N runs over 8 p
 pnpm install --filter ./apps/gctrl-desktop
 # GPUI: full Xcode; runtime_shaders avoids the Metal Toolchain download
 (cd gpui && cargo build --release)
+(cd egui && cargo build --release)
+(cd dioxus && CARGO_TARGET_DIR=target/desktop cargo build --release --features desktop)
+(cd dioxus && CARGO_TARGET_DIR=target/native cargo build --release --features native)
 
 python3 run.py --target electron-min --n 500 --runs 5 --out results/electron-min-n500.json
 python3 run.py --target gpui-min     --n 500 --runs 5 --out results/gpui-min-n500.json

@@ -1,0 +1,57 @@
+{
+  "target": "egui-min",
+  "n": 500,
+  "updates": 0,
+  "virtual": false,
+  "close": false,
+  "runs": [
+    {
+      "window_ms": 373,
+      "ready_ms": 328,
+      "footprint_mb": 65.5,
+      "rss_mb": 120.6,
+      "idle_cpu_pct": 0.0,
+      "procs": 1
+    },
+    {
+      "window_ms": 347,
+      "ready_ms": 306,
+      "footprint_mb": 64.3,
+      "rss_mb": 123.4,
+      "idle_cpu_pct": 0.0,
+      "procs": 1
+    },
+    {
+      "window_ms": 337,
+      "ready_ms": 314,
+      "footprint_mb": 63.5,
+      "rss_mb": 122.5,
+      "idle_cpu_pct": 0.0,
+      "procs": 1
+    },
+    {
+      "window_ms": 367,
+      "ready_ms": 331,
+      "footprint_mb": 62.8,
+      "rss_mb": 121.8,
+      "idle_cpu_pct": 0.0,
+      "procs": 1
+    },
+    {
+      "window_ms": 363,
+      "ready_ms": 325,
+      "footprint_mb": 66.0,
+      "rss_mb": 121.1,
+      "idle_cpu_pct": 0.0,
+      "procs": 1
+    }
+  ],
+  "median": {
+    "window_ms": 363,
+    "ready_ms": 325,
+    "footprint_mb": 64.3,
+    "rss_mb": 121.8,
+    "idle_cpu_pct": 0.0,
+    "procs": 1
+  }
+}
