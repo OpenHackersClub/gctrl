@@ -84,7 +84,8 @@ pub fn parse_all(text: &str) -> Vec<SseEvent> {
 }
 
 /// Read `path` until the subscriber goes away, reconnecting after 1 s with
-/// the last event id. Runs on its own thread because the read blocks.
+/// the last event id. Runs on its own thread because the read blocks; it
+/// checks for a dropped subscriber after every line, heartbeats included.
 fn read_loop(client: Arc<dyn KernelClient>, path: String, tx: mpsc::UnboundedSender<SseEvent>) {
     let mut parser = Parser::default();
     loop {
@@ -98,6 +99,11 @@ fn read_loop(client: Arc<dyn KernelClient>, path: String, tx: mpsc::UnboundedSen
                 match body.read_line(&mut line) {
                     Ok(0) | Err(_) => break,
                     Ok(_) => {
+                        // Heartbeat comments arrive every 15 s, so a dropped
+                        // subscriber is noticed within one of them.
+                        if tx.is_closed() {
+                            return;
+                        }
                         let l = line.trim_end_matches(['\n', '\r']);
                         if let Some(ev) = parser.line(l)
                             && tx.unbounded_send(ev).is_err()
