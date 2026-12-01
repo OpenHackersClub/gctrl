@@ -211,7 +211,7 @@ pub fn ax_status() -> AxStatus { /* AXIsProcessTrustedWithOptions(options=null) 
 pub fn prompt_ax() -> AxStatus { /* AXIsProcessTrustedWithOptions(prompt=true)  */ }
 ```
 
-When `/api/macos/health` returns `permissions.accessibility != "granted"` AND the user has tried to use Spaces, the Electron settings panel renders a CTA:
+When `/api/macos/health` returns `permissions.accessibility != "granted"` AND the user has tried to use Spaces, the desktop app's Settings view (`/settings/macos-spaces`) and the board SPA's `MacosSpacesPage` render a CTA:
 
 ```
 ┌─────────────────────────────────────────────┐
@@ -228,24 +228,21 @@ When `/api/macos/health` returns `permissions.accessibility != "granted"` AND th
 
 ## Code Signing & Entitlements
 
-The kernel sidecar is signed with the same Developer ID Application identity as the Electron `.app` (see [implementation/apps/desktop-electron.md § Sidecar Signing](../apps/desktop-electron.md#sidecar-signing)). `driver-macos` does NOT change that — it uses no extra entitlements.
+The kernel sidecar is signed with the same Developer ID Application identity as the desktop bundle, on its own and before the bundle ([desktop-gpui.md § Packaging](../apps/desktop-gpui.md#packaging), [§ Code Signing and Notarization](../apps/desktop-gpui.md#code-signing-and-notarization)). `driver-macos` does NOT change that — it uses no extra entitlements.
 
-The Electron `.app`'s `entitlements.mac.plist` already declares `com.apple.security.network.server` (kernel binds 127.0.0.1) and `com.apple.security.network.client`. **Accessibility access is granted at runtime by the user, not via entitlements** — there is no entitlement key for Accessibility. The driver's TCC entry is keyed on the kernel binary's bundle identifier (`dev.fractalbox.gctrl.kernel`), which is set in the kernel's `Info.plist` (added by the build pipeline; the standalone `gctrld` binary embeds an Info.plist via `lipo --create`).
+The app and the kernel are signed with `apps/gctrl-desktop/native/entitlements.plist`, which grants only `com.apple.security.automation.apple-events`. The app is not sandboxed, so binding and connecting to `127.0.0.1:4318` needs no network entitlement. **Accessibility access is granted at runtime by the user, not via entitlements** — there is no entitlement key for Accessibility. The driver's TCC entry follows the kernel binary's code signature, whose identifier `bundle.sh` sets to `<bundle id>.kernel`.
 
-For users running the kernel standalone (`brew install` route, no Electron), Accessibility is granted to the `gctrld` binary directly. The architecture spec's "v1 ship is via Electron" assumption simplifies this — Accessibility is asked once, in-context, when the user names their first Space.
+For users running the kernel standalone (`brew install` route, no desktop app), Accessibility is granted to the `gctrld` binary directly. Either way, Accessibility is asked once, in context, when the user names their first Space.
 
 ## Build Pipeline
 
-`apps/gctrl-desktop/scripts/build-kernel-universal.sh` is unchanged in shape — it already builds the workspace `--bin gctrld`. The new feature flag flows through:
+`apps/gctrl-desktop/native/scripts/bundle.sh` builds the kernel once per target with Apple's toolchain and fuses the binaries with `lipo`:
 
-```diff
- cargo zigbuild \
-   --release \
-   --workspace \
-   --target "${TARGET}" \
-+  --features "macos-platform" \
-   --bin "gctrld"
+```sh
+cargo build --release -p gctrl-cli --bin gctrld --target "${TARGET}"
 ```
+
+`macos-platform` is a default feature of `gctrl-cli`, so the bundled kernel carries the real FFI with no extra flag.
 
 Linux developer builds keep `cargo build --release --bin gctrld` without the feature, producing a kernel that returns `os: "linux", capabilities: []` from `/api/macos/health` (or 404; tbd) — confirming the cross-OS-portability invariant.
 
@@ -257,10 +254,9 @@ Linux developer builds keep `cargo build --release --bin gctrld` without the fea
 | Unit — layout fixture matches macOS 15 snapshot | `gctrl-driver-macos/src/spaces/layout.rs` | same |
 | Unit — capability set excludes `spaces` when AX is denied | `gctrl-driver-macos/src/lib.rs` | same |
 | Integration — `/api/macos/spaces` round-trip | `gctrl-driver-macos/tests/spaces_smoke.rs` | `cargo test -p gctrl-driver-macos --features integration-macos` (skipped in CI without a real macOS UI) |
-| Acceptance — `gctrl-desktop` packaged app exposes the route | `apps/gctrl-desktop/tests/acceptance/macos-spaces.spec.ts` | follows the existing pattern from [`apps/gctrl-desktop`](../../../apps/gctrl-desktop/tests/acceptance/) — spawn `.app`, fetch `http://127.0.0.1:14318/api/macos/health`, assert `os == "macos"` and that `permissions.accessibility` is one of `granted`/`denied`/`not_requested` |
+| Route — `/api/macos/health` reports the Accessibility state; naming a Space persists and lists back | `gctrl-driver-macos/src/routes.rs` | `cargo test -p gctrl-driver-macos` |
+| Desktop contract — the app's `/api/macos/*` wire types deserialize recorded kernel responses | `apps/gctrl-desktop/native/tests/contract/macos.rs` | `cd apps/gctrl-desktop/native && cargo test --test contract` |
 | Manual — Mission Control overlay renders | recorded in [Manual QA](#manual-qa--recipe) | named-Space label appears in Mission Control on macOS 13/14/15 |
-
-The acceptance test under `apps/gctrl-desktop/tests/acceptance/` runs the same Playwright harness landed for [the desktop acceptance suite](../../../apps/gctrl-desktop/playwright.config.ts) and uses the existing `launchedApp` fixture; the only addition is a new `.spec.ts` file.
 
 ## v1 Ship Checklist
 
@@ -271,16 +267,16 @@ The acceptance test under `apps/gctrl-desktop/tests/acceptance/` runs the same P
 5. ☐ AX permission probe + prompt route (`POST /api/macos/permissions/accessibility/prompt`)
 6. ☐ AX overlay end-to-end working on macOS 15.x — label appears in Mission Control
 7. ☐ Layout fixture + version-skew downgrade path tested
-8. ☐ Permission CTA in `gctrl-board` settings panel
+8. ☐ Permission CTA in the desktop Settings view and the board SPA's `MacosSpacesPage`
 9. ☐ Cargo feature `macos-platform` on by default in the desktop release pipeline; off in `cargo build`
-10. ☐ Acceptance test in `apps/gctrl-desktop/tests/acceptance/`
+10. ☐ Desktop contract test in `apps/gctrl-desktop/native/tests/contract/macos.rs`
 11. ☐ Manual QA recorded for macOS 13 + 14 + 15
 
 ## Manual QA — recipe
 
-1. Build: `pnpm --filter gctrl-desktop test:acceptance:build`
-2. Launch the packaged `.app` from `release/mac-arm64/gctrl.app`
-3. In gctrl-board, go to Settings → macOS Spaces, click "Grant Accessibility", grant in System Settings
+1. Build: `bash apps/gctrl-desktop/native/scripts/bundle.sh --arch native`
+2. Launch the bundle at `apps/gctrl-desktop/native/dist/gctrl.app`
+3. In the app, open Settings → macOS Spaces (`/settings/macos-spaces`), click "Grant Accessibility", grant in System Settings
 4. Name "Desktop 1" → `inbox`; "Desktop 2" → `code`
 5. Activate Mission Control (`F3` or three-finger swipe up)
 6. Confirm the labels `inbox` and `code` appear under the respective thumbnails
@@ -297,5 +293,5 @@ The acceptance test under `apps/gctrl-desktop/tests/acceptance/` runs the same P
 ## Related
 
 - [architecture/kernel/driver-macos.md](../../architecture/kernel/driver-macos.md) — the why, kernel interface, capability split
-- [implementation/apps/desktop-electron.md](../apps/desktop-electron.md) — desktop bundling pipeline (consumes the kernel built here)
+- [implementation/apps/desktop-gpui.md § Packaging](../apps/desktop-gpui.md#packaging) — desktop bundling pipeline (consumes the kernel built here)
 - [implementation/dogfood-drivers.md](../dogfood-drivers.md) — driver execution patterns (cache, OTel, secrets) the macOS driver inherits

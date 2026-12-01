@@ -61,8 +61,8 @@ impl CapabilitySet {
 }
 
 /// Per-permission tri-state for the health response. Mirrors the `granted`
-/// / `denied` / `not_requested` strings the spec wires through to the
-/// Electron settings panel.
+/// / `denied` / `not_requested` strings that the desktop Settings view and
+/// the board SPA's settings page render.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionStatus {

@@ -1,22 +1,26 @@
 //! CORS layer for the kernel HTTP API.
 //!
-//! The Electron renderer (gctrl-desktop) loads its bundled SPA from `file://`
-//! and fetches `http://127.0.0.1:4318/api/...`. That is a cross-origin request,
-//! and the SPA's `request()` helper sends `Content-Type: application/json` —
-//! which is *not* a CORS-safelisted Content-Type, so every call (including
-//! plain GETs) triggers a CORS preflight. Without an OPTIONS handler the
-//! preflight returns 405 and the browser surfaces `TypeError: Failed to fetch`.
+//! A browser page on another origin that fetches
+//! `http://127.0.0.1:4318/api/...` makes a cross-origin request, and the board
+//! SPA's `request()` helper sends `Content-Type: application/json` — which is
+//! *not* a CORS-safelisted Content-Type, so every call (including plain GETs)
+//! triggers a CORS preflight. Without an OPTIONS handler the preflight returns
+//! 405 and the browser surfaces `TypeError: Failed to fetch`. The desktop app
+//! is a native HTTP client that sends no `Origin`, so CORS does not apply to it.
 //!
 //! `host_allowlist_middleware` already blocks DNS-rebinding, so the CORS
 //! policy here is intentionally permissive for loopback / file origins:
 //! the *attack* surface is gated on Host, not Origin.
 //!
 //! Allowed origins:
-//!   - `null` (file:// renders, as sent by Chromium)
+//!   - `null` (the origin browsers send for documents loaded from `file://`)
 //!   - `file://...`
 //!   - `http://localhost[:port]` and `https://localhost[:port]`
 //!   - `http://127.0.0.1[:port]`, `http://[::1][:port]` and https equivalents
-//!   - `app://...` (reserved for a future Electron custom protocol)
+//!   - `app://...` (documents served from an `app://` custom scheme)
+//!
+//! `null`, `file://` and `app://` admit pages loaded from a local file or a
+//! custom scheme; no bundled client depends on them.
 //!
 //! Anything else falls through unhandled, the layer omits the
 //! `Access-Control-Allow-Origin` header, and the browser blocks the response.

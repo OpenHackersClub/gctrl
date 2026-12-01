@@ -15,9 +15,9 @@ Architecture only; FFI bindings, `Info.plist` keys, and crate wiring land in `im
 
 ## Why kernel + desktop split
 
-The routing brain cannot live in the Electron app alone, and the kernel alone cannot be the registered handler:
+The routing brain cannot live in the desktop app alone, and the kernel alone cannot be the registered handler:
 
-1. **LaunchServices requires an `.app` bundle.** Only a GUI app with `CFBundleURLTypes` for `http`/`https` can be selected as default browser. The headless `gctrld` binary is ineligible — so **gctrl-desktop is the registered handler**, nothing more. It receives the open-URL Apple Event and forwards `{url, source_app, modifiers}` to the kernel. This stays within the desktop app's "thin packaging layer" charter ([gctrl-desktop.md](../apps/gctrl-desktop.md)): no routing logic, no new `/api/desktop/*` surface.
+1. **LaunchServices requires an `.app` bundle.** Only a GUI app with `CFBundleURLTypes` for `http`/`https` can be selected as default browser. The headless `gctrld` binary is ineligible — so **gctrl-desktop is the registered handler**, nothing more. It receives the open-URL Apple Event and forwards `{url, source_app, modifiers}` to the kernel. This stays within the desktop app's charter as a thin supervision surface ([gctrl-desktop-gpui.md § OS-Native Supervision](../apps/gctrl-desktop-gpui.md#os-native-supervision)): no routing logic, no new `/api/desktop/*` surface.
 2. **The decision and the launch belong to the kernel.** Rule evaluation, rewriting, ruleset validation, activity logging, and the launch live behind the kernel's `/api/macos/urls/*` routes — evaluation in a pure engine crate, the launch in `driver-macos` — for the reasons that put Spaces there: one contract for all consumers (tray, shell, agents, scheduler), OTel spans and caching from the kernel middleware, and the invariant that the driver is the only crate linking Apple frameworks.
 3. **The rule engine itself is OS-neutral.** It ships as a new pure crate `kernel/crates/gctrl-urlrouter` (no FFI, no Apple deps) so a future `driver-linux` (`xdg-settings`) or `driver-windows` (registry `UrlAssociations`) reuses it unchanged. `driver-macos` depending on a shared pure crate is fine under [driver rule #6](../os.md#driver-rules) — the ban is on drivers importing *each other*.
 
@@ -98,7 +98,7 @@ pub struct RoutePlan {
 }
 ```
 
-`source_app` and `modifiers` are read by the desktop handler from the Apple Event (sender attribute) and `NSEvent.modifierFlags`. Electron does not expose either, so the handler needs a small native addon; until it lands, the handler sends `source_app: None` / `modifiers: Unknown` and `/api/macos/urls/health` advertises the degradation so rules using those matchers are diagnosed as inert rather than silently never matching. Exact mechanism (addon vs. frontmost-app heuristic) is an implementation-spec decision.
+`source_app` and `modifiers` are read by the desktop handler from the Apple Event (sender attribute) and `NSEvent.modifierFlags`. GPUI's `on_open_urls` delivers only the URL, so reading either needs `objc2` code in the app; without it, the handler sends `source_app: None` / `modifiers: Unknown` and `/api/macos/urls/health` advertises the degradation so rules using those matchers are diagnosed as inert rather than silently never matching. Exact mechanism (an Apple Event handler vs. a frontmost-app heuristic) is an implementation-spec decision.
 
 ## Routing pipeline
 
@@ -175,10 +175,10 @@ gctrl macos urls open "https://github.com/acme-corp/gctrl/pull/1"
 ## Desktop integration
 
 - `Info.plist` declares `CFBundleURLTypes` for `http` + `https` (role `Viewer`) **and** `CFBundleDocumentTypes` for `public.html` — LaunchServices lists an app in the default-browser picker only when it handles both the schemes and HTML documents (verified with a probe build during implementation). Consequence: gctrl-desktop also receives double-clicked `.html` files; v1 forwards `file:` document opens straight to the fallback browser, unrouted.
-- The open-URL handler POSTs to `/api/macos/urls/open` with a **300 ms deadline**. On timeout or kernel-down it launches the fallback browser by bundle id — a click on a link is never held hostage by a slow or absent kernel. The fallback is `[defaults].browser` cached from the last successful kernel contact; on a cold cache (first run, kernel never reached) the last resort is Safari. Same fallback shape as the tray's `powerSaveBlocker` degradation for prevent-sleep.
+- The open-URL handler POSTs to `/api/macos/urls/open` with a **300 ms deadline**. On timeout or kernel-down it launches the fallback browser by bundle id — a click on a link is never held hostage by a slow or absent kernel. The fallback is `[defaults].browser` cached from the last successful kernel contact; on a cold cache (first run, kernel never reached) the last resort is Safari. Same fallback shape as the status item's own power assertion when the kernel reports prevent-sleep unsupported.
 - Tray gains a "Link routing" section: on/off toggle (kernel state via `POST /api/macos/urls/enabled` — disabled routes **every** trigger, including CLI and agent opens, to `[defaults]`, so what the tray shows is what all consumers get), handler status ("gctrl is/isn't the default browser" with the prompt CTA), and "Open ruleset" (reveals the TOML in the vault).
-- [gctrl-desktop.md](../apps/gctrl-desktop.md)'s main-process responsibilities list gains the open-URL forwarder (and its fallback deadline) when this lands — today that list covers only `gctrl://` deep links.
-- Cold start: if the user quit gctrl-desktop, LaunchServices boots the `.app` on the first link click (~1–3 s Electron cold start). Accepted tradeoff — the app is a login-item-resident tray app by default, so the warm path is the norm.
+- The open-URL forwarder and its fallback deadline are a desktop native-integration surface ([gctrl-desktop-gpui.md § Native Integration](../apps/gctrl-desktop-gpui.md#native-integration)), alongside the `gctrl://` scheme handler.
+- Cold start: if the user quit gctrl-desktop, LaunchServices launches the `.app` on the first link click, and the click waits for the launch (a minimal GPUI app reaches its first frame in 350 ms, [adr-desktop-gpui.md § Benchmark](../apps/adr-desktop-gpui.md#benchmark)). Accepted tradeoff — the app is a Login Item that stays resident in the menu bar by default, so the warm path is the norm.
 
 ## Latency budget
 
@@ -220,7 +220,7 @@ Host-only by default; a `full_url` column populates only under an explicit `acti
 | Any rewrite output not absolute `http(s)` | Rewrite discarded, pre-rewrite URL kept | WARN span |
 | Target launch fails at open time (app deleted since reload, `NSWorkspace` error) | Retry once with the `[defaults]` target | WARN span `launch_fallback=true` |
 | Non-`http(s)` scheme posted to `/route` or `/open` | 422 | — |
-| `source_app`/`modifiers` unavailable (no native addon) | Matchers using them diagnosed inert | `capabilities` omits them in `urls/health` |
+| `source_app`/`modifiers` unavailable (the app reads no Apple Event sender or modifier flags) | Matchers using them diagnosed inert | `capabilities` omits them in `urls/health` |
 
 ## Alternatives considered and rejected
 
@@ -238,7 +238,7 @@ Host-only by default; a `full_url` column populates only under an explicit `acti
 | Unit | `gctrl-urlrouter/src/**` | Rule engine: glob/regex matchers, rewrite chain + cap, tracker set, unwrap validation, TOML diagnostics, first-match ordering. No FFI, runs on every platform. |
 | Unit | `gctrl-driver-macos/src/urls/**` | Plan→launch mapping (new-instance vs. plain open, profile/private flag construction, background), self-target rejection. |
 | Integration | `gctrl-driver-macos/tests/urls_smoke.rs` | Real `NSWorkspace.urlsForApplications(toOpen:)` + profile discovery on a developer Mac; gated on `--features integration-macos`, skipped in CI. |
-| Acceptance | `apps/gctrl-desktop/tests/acceptance/macos-urls.spec.ts` | Packaged `.app`: `urls/health` reports handler status; `/route` dry-run round-trips a fixture ruleset. No actual browser launches. |
+| Desktop contract | `apps/gctrl-desktop/native/tests/contract/` | The app's `/api/macos/urls/*` wire types deserialize responses recorded from a kernel at the same commit: `urls/health` handler status, a `/route` dry run over a fixture ruleset. No actual browser launches. |
 | Manual QA | recipe in the implementation spec | Set default browser, click links in Slack/Mail/Terminal, verify profile/private/app targets, verify fallback with kernel stopped. |
 
 ## Out of scope (v1)
@@ -254,7 +254,7 @@ Host-only by default; a `full_url` column populates only under an explicit `acti
 
 - [driver-macos.md](driver-macos.md) — `PlatformPort`, capability model, permission and no-prompt-at-boot policies this spec inherits
 - [implementation/kernel/driver-macos.md](../../implementation/kernel/driver-macos.md) — crate layout and FFI patterns the implementation will mirror
-- [gctrl-desktop.md](../apps/gctrl-desktop.md) — desktop charter ("thin packaging layer") the handler must respect
+- [gctrl-desktop-gpui.md § OS-Native Supervision](../apps/gctrl-desktop-gpui.md#os-native-supervision) — desktop charter (thin supervision surface) the handler must respect
 - [os.md](../os.md) — driver rules, execution model (cache/OTel as kernel concerns)
 - [sync.md](sync.md) — sync skip-list for local-only tables
 - [principles.md](../../principles.md) — local-first; silent headless kernel boot
