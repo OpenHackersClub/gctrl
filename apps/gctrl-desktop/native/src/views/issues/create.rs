@@ -6,9 +6,7 @@ use super::style::Priority;
 use crate::ui::hue;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::{
-    Disableable as _, Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
@@ -48,6 +46,8 @@ impl IssueDraft {
 }
 
 pub type SubmitFn = Rc<dyn Fn(IssueDraft, &mut Window, &mut App)>;
+/// Closes the dialog that holds the form.
+pub type CloseFn = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub struct CreateIssueForm {
     pub title: Entity<InputState>,
@@ -56,11 +56,17 @@ pub struct CreateIssueForm {
     pub priority: Priority,
     pub submitting: bool,
     on_submit: SubmitFn,
+    on_close: CloseFn,
     _subscriptions: Vec<Subscription>,
 }
 
 impl CreateIssueForm {
-    pub fn new(on_submit: SubmitFn, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        on_submit: SubmitFn,
+        on_close: CloseFn,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("What needs to be done?"));
         let description = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -88,6 +94,7 @@ impl CreateIssueForm {
             priority: Priority::None,
             submitting: false,
             on_submit,
+            on_close,
             _subscriptions: subs,
         }
     }
@@ -168,7 +175,9 @@ impl Render for CreateIssueForm {
                             .label("Cancel")
                             .ghost()
                             .small()
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| (this.on_close)(window, cx)),
+                            ),
                     )
                     .child(
                         Button::new("create-submit")

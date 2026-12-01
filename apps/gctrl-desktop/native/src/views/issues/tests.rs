@@ -445,6 +445,22 @@ fn a_failed_create_keeps_the_dialog_open(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn cancel_closes_the_create_dialog(cx: &mut TestAppContext) {
+    let fake = kernel(vec![]);
+    let (window, board) = open(cx, fake.clone(), Some("ALP"));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("new-issue", cx);
+        window.render_frame(cx);
+        window.click("create-cancel", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| assert!(board.read(cx).board.create_form.is_none()));
+    assert!(fake.sent_to(Method::Post, "/api/board/issues").is_empty());
+}
+
+#[gpui_kit::test]
 fn clicking_a_card_opens_the_detail_and_comments_post(cx: &mut TestAppContext) {
     let fake = kernel(vec![issue("ALP-1", "todo")]);
     let comment = json!({

@@ -228,7 +228,16 @@ pub fn open_create_dialog<P: BoardPage>(this: &mut P, window: &mut Window, cx: &
                 .ok();
         },
     );
-    let form = cx.new(|cx| CreateIssueForm::new(on_submit, window, cx));
+    let page = cx.weak_entity();
+    let on_close = Rc::new(move |window: &mut Window, cx: &mut App| {
+        window.close_dialog(cx);
+        page.update(cx, |this, cx| {
+            this.board_mut().create_form = None;
+            cx.notify();
+        })
+        .ok();
+    });
+    let form = cx.new(|cx| CreateIssueForm::new(on_submit, on_close, window, cx));
     this.board_mut().create_form = Some(form.clone());
     let page = cx.weak_entity();
     let first = std::cell::Cell::new(true);
