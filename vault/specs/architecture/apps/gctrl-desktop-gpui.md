@@ -80,7 +80,7 @@ Every route the board SPA serves on the desktop has a native view, except the de
 | --- | --- | --- | --- |
 | `/`, `/projects/:key` | Issue board: project selector, kanban columns, drag between columns, issue detail panel, create issue, dispatch | `projects.*`, `issues.*`, `team.recommend`, `team.render` | On mutation |
 | `/projects/:key/gantt` | Gantt: time axis, swimlanes, drag a bar to reschedule, unscheduled tray | `gantt.project`, `issues.schedule` | On mutation |
-| `/agents` | Agents board: project lanes × state columns, filters, open or resume, gather into a Space, session-map pane with hand-off approval, drag to Done | `agents.*` | Poll every 5 s |
+| `/agents` | Agents board: project lanes × state columns, filters, open or resume, gather into a Space, session-map pane with hand-off approval; drag to Done arrives with the Done overlay ([#241](https://github.com/OpenHackersClub/gctrl/issues/241)) | `agents.*` | Poll every 5 s |
 | `/agents/new` | New agent: pick a project and a harness, type the first prompt, start it in a new iTerm2 window | `agents.projects`, `agents.start` | On open |
 | `/analytics/:tab` | Overview, Sessions (list, prompts, span tree, live stream), Usage (network), Evals, Contributions | `analytics.*`, `sessions.*`, `net.*`, `contributions.list` | On open; Sessions streams over SSE |
 | `/schedule`, `/schedule/:name[/runs/:id]` | KPI strip, routine cards with sparklines, run history, run now, enable and disable | `schedules.*` | Poll every 30 s |
