@@ -41,7 +41,8 @@ See `vault/specs/principles.md` for the full Unix philosophy mapping and design 
 | [kernel/computer-use.md](kernel/computer-use.md) | [deferred] OS-native computer-use coordination — target identity, isolation boundaries, input ownership, human takeover, recovery |
 | [apps/gctrl-board.md](apps/gctrl-board.md) | Kanban application — Issues, board visualization, agent integration |
 | [apps/tracker.md](apps/tracker.md) | Tracker application component — Issue lifecycle, DAG, auto-transitions, TrackerPort |
-| [apps/gctrl-desktop.md](apps/gctrl-desktop.md) | Thin Electron distribution and supervision surface — kernel sidecar, native packaging, tech stack rationale |
+| [apps/gctrl-desktop-gpui.md](apps/gctrl-desktop-gpui.md) | Native macOS desktop app on GPUI — views, status item, `gctrl://` scheme, kernel sidecar, distribution |
+| [apps/adr-desktop-gpui.md](apps/adr-desktop-gpui.md) | ADR — why the desktop app runs on GPUI, with the UI-runtime benchmark |
 | [apps/gctrl-mobile.md](apps/gctrl-mobile.md) | Mobile companion — remote-only, no kernel, scoped to comms + prompting + analytics |
 
 ---

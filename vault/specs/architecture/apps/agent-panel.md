@@ -374,7 +374,7 @@ sequenceDiagram
 
 ## Board page
 
-1. Route `/agents` in the gctrl-board SPA, with a nav entry. gctrl-desktop renders the page.
+1. Route `/agents` in the gctrl-board SPA, with a nav entry. The desktop app renders the same board as a native view ([gctrl-desktop-gpui.md § Views](gctrl-desktop-gpui.md#views)).
 2. Columns: Needs you, Running, Idle, Resumable, Done (collapsed). Swimlanes: one per `project_key`, sorted by the most urgent column, then by `updated_at`. A lane with no live run collapses to one summary line. Columns keep a 220 px minimum width, and the board scrolls horizontally when they do not fit.
    Under each lane header, one line links the project's latest PRs, issues and reports: the GitHub refs and reports of its runs' maps plus each run's PR, one entry per URL at its newest time, newest first. Stale runs contribute none. The line shows four with their state (`open`, `merged`, `2 unanswered`); **+N more** expands the full list with titles and times. A report links only to an `https://` page.
 3. Header toggles: **Show headless** and **Show stale (7d+)**. Both are off by default and map to the query parameters.
