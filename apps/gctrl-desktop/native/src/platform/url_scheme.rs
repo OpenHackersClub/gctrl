@@ -1,8 +1,7 @@
-//! `gctrl://` allowlist. The expressions are the ones in
-//! `apps/gctrl-desktop/src/main/url-handler.ts`, matched against the raw URL
-//! (a non-special scheme does not collapse `..`, so the literal string is
-//! anchored). Every other shape is dropped. The tests port
-//! `url-handler.test.ts`.
+//! `gctrl://` allowlist. Each expression is matched against the raw URL (a
+//! non-special scheme does not collapse `..`, so the literal string is
+//! anchored). Every other shape is dropped; the tests cover each accepted
+//! and rejected shape.
 //!
 //! Focus URLs go to `POST /api/comm/focus`; inbox URLs open `/agents`
 //! because the inbox is deprecated.
@@ -202,7 +201,7 @@ mod tests {
     }
 
     #[test]
-    fn focus_body_serializes_like_the_electron_handler() {
+    fn focus_body_matches_the_kernel_route() {
         let body = FocusBody::Iterm2 {
             session_id: ITERM2_ID.into(),
         };

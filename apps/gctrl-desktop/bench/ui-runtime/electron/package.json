@@ -1,0 +1,8 @@
+{
+  "name": "ui-runtime-electron-min",
+  "private": true,
+  "description": "Minimal Electron target of the UI-runtime benchmark",
+  "devDependencies": {
+    "electron": "34.5.8"
+  }
+}

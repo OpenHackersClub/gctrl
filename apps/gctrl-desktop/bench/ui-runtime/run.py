@@ -38,7 +38,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO_DESKTOP = HERE.parent.parent
-ELECTRON = REPO_DESKTOP / "node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
+# The electron-min target's own Electron (`electron/package.json`), or ELECTRON_BIN.
+ELECTRON = Path(os.environ.get("ELECTRON_BIN", HERE / "electron/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"))
 GPUI_BIN = HERE / "gpui/target/release/gpui-bench"
 EGUI_BIN = HERE / "egui/target/release/egui-bench"
 DIOXUS_DESKTOP = HERE / "dioxus/target/desktop/release/dioxus-bench"

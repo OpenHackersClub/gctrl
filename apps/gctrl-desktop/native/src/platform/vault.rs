@@ -1,8 +1,7 @@
 //! The vault the bundled kernel serves (desktop-gpui.md § Login Item and
 //! vault, rule 2): `GCTRL_BOARD_DIR`, else the stored choice in
 //! `vault-config.json`, else a folder picker on first launch. The JSON shape
-//! matches `apps/gctrl-desktop/src/main/vault-config.ts`, so an Electron
-//! install upgrades without asking again.
+//! stays fixed, so an upgrade keeps the stored choice.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -82,7 +81,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_electron_shape() {
+    fn reads_the_stored_shape() {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(
             tmp.path().join(CONFIG_FILE),

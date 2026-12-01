@@ -49,7 +49,8 @@ pub struct SidecarConfig {
     pub vault_dir: Option<PathBuf>,
 }
 
-/// `gctrl-kernel serve` arguments, as the Electron build passes them.
+/// `gctrl-kernel serve` arguments: loopback only, the DuckDB file in the
+/// data dir, and the vault when one is set.
 pub fn kernel_args(cfg: &SidecarConfig) -> Vec<String> {
     let mut args = vec![
         "serve".to_string(),
@@ -357,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn kernel_args_match_the_electron_spawner() {
+    fn kernel_args_serve_on_loopback_with_the_vault() {
         let cfg = SidecarConfig {
             bin: "/b/gctrl-kernel".into(),
             port: 4318,

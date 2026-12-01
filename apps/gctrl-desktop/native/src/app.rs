@@ -30,7 +30,7 @@ pub fn data_dir() -> PathBuf {
 }
 
 /// The app's own state: `vault-config.json`, the Login Item marker and the
-/// New agent choice. It is the Electron build's `userData` directory, so an
+/// New agent choice. Every gctrl desktop build has used this directory, so an
 /// upgrade keeps the operator's vault and Login Item without asking again.
 pub fn user_data_dir() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_default();
@@ -56,8 +56,7 @@ pub fn bundle() -> Option<PathBuf> {
     updater::bundle_of(&std::env::current_exe().ok()?)
 }
 
-/// `--route <path>` from the command line, under the Electron build's
-/// window-route rules (absolute, at most 512 bytes, `[A-Za-z0-9-_/.]`).
+/// `--route <path>` from the command line, under the window-route rules (absolute, at most 512 bytes, `[A-Za-z0-9-_/.]`).
 pub fn initial_route(args: &[String]) -> Route {
     let path = args
         .iter()

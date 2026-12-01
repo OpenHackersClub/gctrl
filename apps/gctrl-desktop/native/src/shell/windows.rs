@@ -1,7 +1,7 @@
 //! Windows in most-recently-focused order, and the activation policy that
 //! follows them (desktop-gpui.md § Windows and activation): closing the last
 //! window keeps the app in the menu bar as an `Accessory`; opening one makes
-//! it `Regular` again. [`Mru`] ports `window-registry.ts` and its tests.
+//! it `Regular` again. [`Mru`] keeps the order.
 
 use super::route::Route;
 use super::workspace::{Workspace, new_window_view};

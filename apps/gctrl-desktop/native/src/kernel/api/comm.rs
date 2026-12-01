@@ -6,7 +6,7 @@ use serde::Serialize;
 
 pub const FOCUS_PATH: &str = "/api/comm/focus";
 
-/// The `/api/comm/focus` body, as `url-handler.ts` builds it.
+/// The `/api/comm/focus` body for each accepted `gctrl://focus/...` URL.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "target", rename_all = "lowercase")]
 pub enum FocusBody {

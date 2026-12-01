@@ -1,6 +1,6 @@
 //! Menu-bar status item with the prevent-sleep menu. Rules: desktop-gpui.md
-//! § Status item. [`build`] ports `apps/gctrl-desktop/src/main/tray-menu.ts`
-//! and its tests; [`StatusItem`] owns the NSStatusItem through `tray-icon`
+//! § Status item. [`build`] is the menu as data, tested on its own;
+//! [`StatusItem`] owns the NSStatusItem through `tray-icon`
 //! and `muda`, whose menu events arrive on GPUI's run loop.
 
 use crate::kernel::{self, api::power};

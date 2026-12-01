@@ -1,12 +1,11 @@
 //! Login Item, registered once per install (desktop-gpui.md § Login Item and
 //! vault, rule 1). If the operator removes it in System Settings, the marker
-//! file keeps the app from registering it again. [`ensure_registered`] ports
-//! `apps/gctrl-desktop/src/main/login-item.ts`.
+//! file keeps the app from registering it again.
 
 use std::path::Path;
 
-/// The marker file the Electron build writes, so an upgrade does not
-/// register again.
+/// The marker file. Every gctrl desktop build writes the same name, so an
+/// upgrade does not register again.
 pub const MARKER: &str = "login-item-registered";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
