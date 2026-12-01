@@ -12,6 +12,8 @@ mod sessions;
 mod usage;
 mod widgets;
 
+#[cfg(test)]
+mod tests;
 
 pub use charts::HeatMode;
 pub use contributions::{ContributionsTab, OpenSession, Since};
