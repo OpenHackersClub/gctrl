@@ -77,6 +77,25 @@ function AgentsIcon({ active }: { active: boolean }) {
   )
 }
 
+function NewAgentIcon({ active }: { active: boolean }) {
+  const color = active ? "text-emerald-400" : "text-zinc-500"
+  return (
+    <svg
+      className={`w-5 h-5 ${color} transition-colors duration-150`}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {/* Terminal window with a plus — start an agent. */}
+      <path d="M17.5 9.5v5.5a1.5 1.5 0 01-1.5 1.5H4a1.5 1.5 0 01-1.5-1.5V5A1.5 1.5 0 014 3.5h7" />
+      <path d="M6 9l2.5 2L6 13M15.5 2.5v5M13 5h5" />
+    </svg>
+  )
+}
+
 function SettingsIcon({ active }: { active: boolean }) {
   const color = active ? "text-emerald-400" : "text-zinc-500"
   return (
@@ -112,6 +131,7 @@ export function NavSidebar({ route, navigate }: NavSidebarProps) {
   const isAnalyticsActive = route.page === "analytics"
   const isScheduleActive = route.page === "schedule"
   const isAgentsActive = route.page === "agents"
+  const isNewAgentActive = route.page === "new-agent"
   const isSettingsActive = route.page === "settings"
 
   return (
@@ -145,6 +165,17 @@ export function NavSidebar({ route, navigate }: NavSidebarProps) {
         title="Agents"
       >
         <AgentsIcon active={isAgentsActive} />
+      </button>
+
+      {/* New agent nav item — start an agent in a project with a prompt */}
+      <button
+        onClick={() => navigate("/agents/new")}
+        data-testid="nav-new-agent"
+        className={`w-10 h-10 flex items-center justify-center rounded-md transition-all duration-150 cursor-pointer
+          ${isNewAgentActive ? "bg-emerald-500/10" : "hover:bg-zinc-800/60"}`}
+        title="New agent"
+      >
+        <NewAgentIcon active={isNewAgentActive} />
       </button>
 
       {/* Schedule nav item */}

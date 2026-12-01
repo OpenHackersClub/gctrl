@@ -2,6 +2,8 @@ import type {
   AcceptanceRollup,
   AgentGatherResult,
   AgentOpenResult,
+  AgentStartOptions,
+  AgentStartRequest,
   AgentRun,
   AgentRunsResponse,
   MapHandoff,
@@ -286,6 +288,14 @@ export const api = {
     },
     /** One run with its full session map. */
     get: (id: string) => request<AgentRun>(`/api/agents/${encodeURIComponent(id)}`),
+    /** Projects a new run can start in, and the harnesses that can start one. */
+    projects: () => request<AgentStartOptions>("/api/agents/projects"),
+    /** Start a harness in a new iTerm2 window on the active Space, in the project's checkout. */
+    start: (body: AgentStartRequest, opts?: { dryRun?: boolean }) =>
+      request<AgentOpenResult>(`/api/agents${opts?.dryRun ? "?dry_run=true" : ""}`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
     open: (id: string, opts?: { dryRun?: boolean }) =>
       request<AgentOpenResult>(
         `/api/agents/${encodeURIComponent(id)}/open${opts?.dryRun ? "?dry_run=true" : ""}`,

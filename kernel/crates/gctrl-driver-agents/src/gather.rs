@@ -643,6 +643,7 @@ mod tests {
             cwd: "/w".into(),
             cwd_exists,
             worktree: None,
+            checkout: None,
             git_branch: None,
             goal: None,
             progress: None,

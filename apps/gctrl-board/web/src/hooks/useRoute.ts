@@ -17,8 +17,14 @@ export type Route =
   | { page: "settings"; section: "macos-spaces" }
   | { page: "schedule"; name: string | null; runId: string | null }
   | { page: "agents" }
+  | { page: "new-agent" }
 
 export function parseRoute(pathname: string): Route {
+  // /agents/new — start an agent in a project (agent-panel.md § Start a run)
+  if (pathname === "/agents/new" || pathname === "/agents/new/") {
+    return { page: "new-agent" }
+  }
+
   // /agents — every Claude Code / Codex run (agent-panel.md § Board page)
   if (pathname === "/agents" || pathname === "/agents/") {
     return { page: "agents" }

@@ -229,4 +229,17 @@ describe("api client base URL resolution", () => {
     await api.agents.open("codex:abc", { dryRun: true })
     expect(fetchMock.mock.calls[1][0]).toBe("/api/agents/codex%3Aabc/open?dry_run=true")
   })
+
+  it("agents.start POSTs the project, harness and prompt to /api/agents", async () => {
+    setDesktop(undefined)
+    const body = { project: "api", harness: "claude-code" as const, prompt: "fix the build" }
+    await api.agents.start(body)
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/agents")
+    expect(fetchMock.mock.calls[0][1]?.method).toBe("POST")
+    expect(JSON.parse(fetchMock.mock.calls[0][1]?.body as string)).toEqual(body)
+    await api.agents.start(body, { dryRun: true })
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/agents?dry_run=true")
+    await api.agents.projects()
+    expect(fetchMock.mock.calls[2][0]).toBe("/api/agents/projects")
+  })
 })

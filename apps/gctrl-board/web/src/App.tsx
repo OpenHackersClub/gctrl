@@ -13,6 +13,7 @@ import { AnalyticsPage } from "./pages/AnalyticsPage"
 import { SchedulePage } from "./pages/SchedulePage"
 import { MacosSpacesPage } from "./pages/MacosSpacesPage"
 import { AgentsPage } from "./pages/AgentsPage"
+import { NewAgentPage } from "./pages/NewAgentPage"
 import { api } from "./api/client"
 import type { DesktopShim } from "./lib/desktop-env"
 import type { Issue } from "./types"
@@ -227,7 +228,9 @@ export function App() {
             ? "settings"
             : route.page === "agents"
               ? "agents"
-              : "board"
+              : route.page === "new-agent"
+                ? "new agent"
+                : "board"
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-200 font-body grid-bg flex">
@@ -363,6 +366,8 @@ export function App() {
           <MacosSpacesPage />
         ) : route.page === "agents" ? (
           <AgentsPage onToast={addToast} />
+        ) : route.page === "new-agent" ? (
+          <NewAgentPage onToast={addToast} />
         ) : (
           <AnalyticsPage route={route} navigate={navigate} />
         )}

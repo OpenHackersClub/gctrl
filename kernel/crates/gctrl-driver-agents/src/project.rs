@@ -10,6 +10,9 @@ use std::process::Command;
 pub struct Resolved {
     pub key: String,
     pub worktree: Option<String>,
+    /// The project's main Git checkout (not a linked worktree), when the
+    /// cwd's repository could be read.
+    pub checkout: Option<String>,
 }
 
 /// Keep `[A-Za-z0-9._-]`, cut to 64 characters.
@@ -88,6 +91,9 @@ fn same_volume(a: &Path, b: &Path) -> bool {
 struct GitInfo {
     toplevel: Option<PathBuf>,
     linked_worktree: bool,
+    /// The main working tree: the toplevel, or for a linked worktree the
+    /// directory that holds the shared `.git`.
+    main_checkout: Option<PathBuf>,
     origin: Option<String>,
 }
 
@@ -178,10 +184,20 @@ fn git_info(dir: &Path) -> GitInfo {
         }
         None => (None, false, None),
     };
+    let main_checkout = if linked_worktree {
+        common_dir
+            .as_deref()
+            .and_then(|cd| cd.canonicalize().ok())
+            .filter(|cd| cd.file_name() == Some(".git".as_ref()))
+            .and_then(|cd| cd.parent().map(Path::to_path_buf))
+    } else {
+        toplevel.clone()
+    };
     let origin = common_dir.and_then(|cd| origin_from_config(&cd));
     GitInfo {
         toplevel,
         linked_worktree,
+        main_checkout,
         origin,
     }
 }
@@ -254,9 +270,16 @@ impl Resolver {
             }
         });
 
+        let checkout = info
+            .as_ref()
+            .and_then(|i| i.main_checkout.as_deref())
+            .and_then(Path::to_str)
+            .map(str::to_string);
+
         Resolved {
             key: sanitize_key(&key),
             worktree,
+            checkout,
         }
     }
 }
@@ -377,6 +400,14 @@ mod tests {
         let got = r.resolve(worktree.to_str().unwrap(), None);
         assert_eq!(got.key, "payments");
         assert_eq!(got.worktree.as_deref(), Some("fix-login"));
+        assert_eq!(
+            got.checkout,
+            checkout
+                .canonicalize()
+                .unwrap()
+                .to_str()
+                .map(str::to_string)
+        );
 
         let nested = worktree.join("kernel/src");
         std::fs::create_dir_all(&nested).unwrap();
@@ -473,12 +504,14 @@ mod tests {
         run(&repo, &["worktree", "add", "-q", wt.to_str().unwrap()]);
 
         let mut r = Resolver::new(tmp.path().to_path_buf());
+        let checkout = repo.canonicalize().unwrap().to_str().map(str::to_string);
         let main = r.resolve(repo.to_str().unwrap(), None);
         assert_eq!(
             main,
             Resolved {
                 key: "payments".into(),
-                worktree: None
+                worktree: None,
+                checkout: checkout.clone(),
             }
         );
         let linked = r.resolve(wt.to_str().unwrap(), None);
@@ -486,7 +519,8 @@ mod tests {
             linked,
             Resolved {
                 key: "payments".into(),
-                worktree: Some("fix-login".into())
+                worktree: Some("fix-login".into()),
+                checkout,
             }
         );
         let hinted = r.resolve(
