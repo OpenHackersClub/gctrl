@@ -16,7 +16,9 @@ chrono = { workspace = true }
 
 # HTML processing
 htmd = "0.5"
-readability = "0.3"
+# Only `extractor::extract` is used; the default `reqwest` feature pulls a
+# second, older HTTP client stack.
+readability = { version = "0.3", default-features = false }
 scraper = "0.22"
 url = { workspace = true }
 

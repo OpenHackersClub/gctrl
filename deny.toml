@@ -1,0 +1,67 @@
+# cargo-deny policy for the kernel workspace. CI runs
+# `cargo deny check advisories bans sources` (.github/workflows/ci.yml).
+# The desktop app has its own policy in apps/gctrl-desktop/native/deny.toml.
+#
+# `licenses` is not in CI yet: the workspace crates do not declare a licence
+# (`license.workspace = true`), so cargo-deny reports them as unlicensed. Every
+# third-party crate passes the allow-list below.
+
+[graph]
+# The kernel ships on macOS and builds in CI on Linux.
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+  "x86_64-unknown-linux-gnu",
+]
+all-features = true
+
+[advisories]
+yanked = "deny"
+# Unmaintained and unsound notices fail the check for crates a workspace
+# member depends on directly.
+unmaintained = "workspace"
+unsound = "workspace"
+# Each entry needs a major upgrade or a replacement and names a review date.
+# Remove the entry once the upgrade merges; re-justify it if the date passes.
+ignore = [
+  { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained; no vulnerability. Replacing it touches every crate. Review by 2027-03-31." },
+  { id = "RUSTSEC-2026-0459", reason = "libsqlite3-sys 0.28 via rusqlite 0.31 (gctrl-storage, gctrl-driver-agents); the fix needs rusqlite >= 0.39, a breaking upgrade. Exposure needs write access to a database file under the user's home. Review by 2027-03-31." },
+  { id = "RUSTSEC-2026-0367", reason = "zip 6 is a build-dependency of libduckdb-sys and only extracts the DuckDB sources shipped inside that crate. libduckdb-sys drops zip in duckdb 1.20001 (DuckDB engine 2.0), an engine upgrade of its own. Review by 2027-03-31." },
+  { id = "RUSTSEC-2026-0368", reason = "zip 6, build-time only via libduckdb-sys; see RUSTSEC-2026-0367. Review by 2027-03-31." },
+  { id = "RUSTSEC-2026-0369", reason = "zip 6, build-time only via libduckdb-sys; see RUSTSEC-2026-0367. Review by 2027-03-31." },
+  { id = "RUSTSEC-2026-0429", reason = "zip 6, build-time only via libduckdb-sys; see RUSTSEC-2026-0367. Review by 2027-03-31." },
+  { id = "RUSTSEC-2026-0545", reason = "zip 6, build-time only via libduckdb-sys; see RUSTSEC-2026-0367. Review by 2027-03-31." },
+  { id = "RUSTSEC-2026-0547", reason = "zip 6, build-time only via libduckdb-sys; see RUSTSEC-2026-0367. Review by 2027-03-31." },
+  { id = "RUSTSEC-2026-0548", reason = "zip 6, build-time only via libduckdb-sys; see RUSTSEC-2026-0367. Review by 2027-03-31." },
+]
+
+[licenses]
+allow = [
+  "0BSD",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CC0-1.0",
+  "CDLA-Permissive-2.0",
+  "ISC",
+  "MIT",
+  "MIT-0",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "allow"
+# Workspace members depend on each other by path without a version.
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
