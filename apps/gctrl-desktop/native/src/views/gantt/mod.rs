@@ -1,5 +1,7 @@
 //! STUB: replaced by the Gantt view.
 
+pub mod geom;
+
 use crate::shell::Nav;
 use gpui_kit::{Context, IntoElement, ParentElement as _, Render, Window, div};
 
