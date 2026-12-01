@@ -1,9 +1,13 @@
 name: release-mac
 
-# Builds gctrl.app with apps/gctrl-desktop/native/scripts/bundle.sh:
-# universal2 app and kernel, Developer ID signature and notarization when
-# the secrets are set, an ad-hoc-signed smoke build otherwise. Rules:
-# vault/specs/implementation/apps/desktop-gpui.md § Packaging.
+# Builds gctrl.app with apps/gctrl-desktop/native/scripts/bundle.sh in two
+# jobs. `build` compiles the universal2 app and kernel with no secrets in
+# its environment and uploads the ad-hoc-signed bundle. `publish` runs only
+# for `v*` tags, in the protected `release` environment that holds the
+# signing secrets: it signs the uploaded bundle with the Developer ID
+# certificate, notarizes it, attaches it to the GitHub Release and publishes
+# the update feed. A manual dispatch from a branch builds and stops.
+# Rules: vault/specs/implementation/apps/desktop-gpui.md § Packaging.
 
 on:
   push:
@@ -11,36 +15,35 @@ on:
       - "v*"
   workflow_dispatch:
 
-# Token permissions: read for source, write for GitHub Releases (so the
-# workflow can attach the DMG even when the R2 upload is skipped).
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: release-mac-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
+  build:
     runs-on: macos-14
     timeout-minutes: 90
+    permissions:
+      contents: read
 
     defaults:
       run:
         working-directory: apps/gctrl-desktop/native
 
     steps:
-      - uses: actions/checkout@v4
-
-      # bundle.sh reads the bundle identifier from apps/gctrl-desktop/package.json.
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          node-version: 24
+          persist-credentials: false
 
       # The kernel builds at the repo root on the default stable toolchain.
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      # bundle.sh reads the bundle identifier with the runner's Node.js.
+      - name: Install the kernel's Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal \
+            --target aarch64-apple-darwin,x86_64-apple-darwin
+          rustup default stable
 
       # The app builds on the pin in native/rust-toolchain.toml, which lists
       # both apple-darwin targets.
@@ -57,25 +60,80 @@ jobs:
           fi
           xcrun metal --version
 
+      # Writes dist/gctrl.app, signed ad hoc.
+      - name: Build
+        run: bash scripts/bundle.sh --arch universal --stage build
+
+      # Exercises the packaging steps on every run: ad-hoc DMG, feed zip and
+      # latest.json. None of them leave this job.
+      - name: Package (ad hoc)
+        run: bash scripts/bundle.sh --stage package
+
+      # tar keeps the bundle's symlinks and file modes, which the artifact
+      # zip does not.
+      - name: Archive the app
+        run: tar -C dist -cf "${RUNNER_TEMP}/gctrl-app.tar" gctrl.app
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gctrl-app
+          path: ${{ runner.temp }}/gctrl-app.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-14
+    timeout-minutes: 60
+    # Holds the signing, notarization and feed secrets; its deployment rule
+    # admits only `v*` tags.
+    environment: release
+    permissions:
+      contents: write
+
+    defaults:
+      run:
+        working-directory: apps/gctrl-desktop/native
+
+    steps:
+      # bundle.sh, entitlements.plist and the version come from the tagged
+      # source, not from the build artifact.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: gctrl-app
+          path: ${{ runner.temp }}/artifact
+
+      - name: Unpack the app
+        run: |
+          mkdir -p dist
+          tar -C dist -xf "${RUNNER_TEMP}/artifact/gctrl-app.tar"
+
       # Imports the Developer ID Application certificate into a temporary
       # keychain and exports its SHA-1 as GCTRL_SIGN_IDENTITY. Self-skips
-      # when the secret is empty: bundle.sh then signs ad hoc and does not
-      # notarize.
+      # when the secret is empty: bundle.sh then keeps the ad-hoc signature
+      # and does not notarize.
       - name: Import signing certificate
         env:
           MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
           MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
         run: |
           if [ -z "${MAC_CSC_LINK}" ]; then
-            echo "No MAC_CSC_LINK secret set: ad-hoc-signed smoke build."
+            echo "No MAC_CSC_LINK secret set: ad-hoc-signed build."
             exit 0
           fi
           KEYCHAIN="${RUNNER_TEMP}/signing.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
           CERT="${RUNNER_TEMP}/developer-id.p12"
+          echo "SIGNING_KEYCHAIN=${KEYCHAIN}" >> "${GITHUB_ENV}"
           printf '%s' "${MAC_CSC_LINK}" | base64 -d > "${CERT}"
           security create-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN}"
-          security set-keychain-settings -lut 21600 "${KEYCHAIN}"
+          # Locks again after 15 minutes idle; signing takes seconds.
+          security set-keychain-settings -lut 900 "${KEYCHAIN}"
           security unlock-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN}"
           security import "${CERT}" -k "${KEYCHAIN}" -P "${MAC_CSC_KEY_PASSWORD}" -f pkcs12 -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PASSWORD}" "${KEYCHAIN}" >/dev/null
@@ -87,7 +145,6 @@ jobs:
             exit 1
           fi
           echo "GCTRL_SIGN_IDENTITY=${IDENTITY}" >> "${GITHUB_ENV}"
-          echo "SIGNING_KEYCHAIN=${KEYCHAIN}" >> "${GITHUB_ENV}"
 
       # Decodes the App Store Connect API key from a base64 secret. Self-skips
       # when the secret is empty, so bundle.sh skips notarization.
@@ -100,16 +157,17 @@ jobs:
             exit 0
           fi
           mkdir -p "${RUNNER_TEMP}/apple"
+          chmod 700 "${RUNNER_TEMP}/apple"
           printf '%s' "${APPLE_API_KEY_BASE64}" | base64 -d > "${RUNNER_TEMP}/apple/AuthKey.p8"
           echo "APPLE_API_KEY=${RUNNER_TEMP}/apple/AuthKey.p8" >> "${GITHUB_ENV}"
 
-      # Writes dist/gctrl.app, dist/gctrl-<version>.dmg,
-      # dist/gctrl-<version>-mac.zip and dist/latest.json.
-      - name: Build, sign and notarize
+      # Writes dist/gctrl-<version>.dmg, dist/gctrl-<version>-mac.zip and
+      # dist/latest.json.
+      - name: Sign, notarize and package
         env:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-        run: bash scripts/bundle.sh --arch universal
+        run: bash scripts/bundle.sh --stage package
 
       # bundle.sh verifies the signature; this adds the Gatekeeper check,
       # which only a notarized Developer ID build passes.
@@ -128,14 +186,16 @@ jobs:
           spctl -a -t exec -vv dist/gctrl.app
 
       - name: Attach to GitHub Release
-        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            apps/gctrl-desktop/native/dist/*.dmg
-            apps/gctrl-desktop/native/dist/*-mac.zip
-            apps/gctrl-desktop/native/dist/latest.json
-          fail_on_unmatched_files: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release create "${TAG}" --verify-tag --title "${TAG}" --notes ""
+          fi
+          gh release upload "${TAG}" --clobber \
+            dist/*.dmg dist/*-mac.zip dist/latest.json
 
       # The update feed the app reads (desktop-gpui.md § Updates). Self-skips
       # when bucket credentials are absent; the GitHub Release attachment is
@@ -169,6 +229,11 @@ jobs:
             --content-type application/json \
             --cache-control no-cache
 
-      - name: Delete signing keychain
-        if: ${{ always() && env.SIGNING_KEYCHAIN != '' }}
-        run: security delete-keychain "${SIGNING_KEYCHAIN}"
+      - name: Remove signing material
+        if: ${{ always() }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          if [ -n "${SIGNING_KEYCHAIN:-}" ]; then
+            security delete-keychain "${SIGNING_KEYCHAIN}" || true
+          fi
+          rm -rf "${RUNNER_TEMP}/apple" "${RUNNER_TEMP}/developer-id.p12"
