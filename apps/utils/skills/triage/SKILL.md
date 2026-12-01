@@ -1,7 +1,7 @@
 ---
 name: triage
 description: Triage a batch of new or unlabeled gctrl board / GitHub issues — suggest priority, labels, assignee persona, and blockers. Use when new issues accumulate or at the start of a planning cycle.
-allowed-tools: Bash(gctrl board:*) Bash(gctrl gh:*) Bash(gctrl context:*) Read Grep
+allowed-tools: Bash(gctrl board issues list *) Bash(gctrl gh issues list *) Bash(gctrl context show *) Read Grep
 metadata:
   owner: gctrl-core
   stability: alpha

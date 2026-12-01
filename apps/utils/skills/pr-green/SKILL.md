@@ -1,7 +1,7 @@
 ---
 name: pr-green
 description: Autonomous loop that reviews a PR, diagnoses failing CI, applies fixes, commits, and pushes until the required checks pass or the iteration cap is reached. Use when a PR is ready-in-principle but CI is red and the failure looks mechanical. Usage - /pr-green <pr_number> [--max-cycles 3]
-allowed-tools: Bash(gctrl gh:*) Bash(git:*) Bash(cargo:*) Bash(pnpm:*) Bash(bun:*) Bash(make:*) Read Edit Grep Glob
+allowed-tools: Bash(gctrl gh prs view *) Bash(gctrl gh runs list *) Bash(gctrl gh runs view *) Bash(gh pr checks *) Bash(gh run view *) Bash(gh run watch *) Bash(gh run rerun *) Bash(git fetch origin *) Bash(git checkout *) Bash(git pull --ff-only origin *) Bash(git add -- *) Bash(git commit -F *) Bash(git push origin *) Bash(cargo fmt *) Bash(cargo clippy *) Bash(cargo update -p *) Bash(pnpm install *) Bash(pnpm biome check *) Bash(pnpm -w check *) Bash(pnpm test *) Read Edit Grep Glob
 metadata:
   owner: gctrl-core
   stability: alpha
@@ -47,8 +47,8 @@ Do NOT use when:
 ### 1. Orient
 
 ```sh
-gctrl gh pr view <pr_number> --repo <repo> --format json
-gctrl gh pr checks <pr_number> --repo <repo> --no-cache --format json
+gctrl gh prs view <pr_number> --repo <repo>
+gh pr checks <pr_number> --repo <repo>    # no gctrl equivalent
 ```
 
 Capture: branch name, base branch, head SHA, list of checks with status, mergeable state, review state.
@@ -72,8 +72,9 @@ If `--ff-only` fails, stop — local branch has diverged and needs human attenti
 For each failing check:
 
 ```sh
-gctrl gh run list --branch <branch> --repo <repo> --limit 5 --format json
-gctrl gh run view  <run_id>        --repo <repo> --no-cache
+gctrl gh runs list --branch <branch> --repo <repo> --limit 5
+gctrl gh runs view <run_id> --repo <repo>
+gh run view <run_id> --repo <repo> --log-failed    # logs: no gctrl equivalent
 ```
 
 Parse the run logs. Categorise the failure:
@@ -85,7 +86,7 @@ Parse the run logs. Categorise the failure:
 | **Type** | `tsc` error, `cargo check` type mismatch | Targeted edit at the reported file:line |
 | **Unit test** | Assertion mismatch, snapshot drift | Update snapshot if trivially obvious; otherwise fix production code |
 | **Build** | Missing dep, lockfile drift | `pnpm install`, `cargo update -p <crate>`, commit lockfile |
-| **Infra / flake** | Timeout, network error, runner died | Re-run once via `gh run rerun`; if it fails again, stop |
+| **Infra / flake** | Timeout, network error, runner died | Re-run once via `gh run rerun <run_id> --failed`; if it fails again, stop |
 | **Secrets / auth** | 401/403 from external API | Stop — not a code fix |
 | **Policy** | Guardrail / spec-audit rejection | Address root cause; do not bypass |
 
@@ -112,7 +113,7 @@ Run the same tool locally before pushing:
 # Examples — pick the ones relevant to the failing check
 cargo fmt --check && cargo clippy --all-targets -- -D warnings
 pnpm -w check
-pnpm --filter <pkg> test -- --run
+cd <pkg-dir> && pnpm test -- --run
 ```
 
 If the local check still fails, iterate on the fix before committing.
@@ -140,14 +141,13 @@ Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>
 ### 7. Watch
 
 ```sh
-gctrl gh run watch --branch <branch> --repo <repo> --interval 15 --timeout 1200
+gh run watch <run_id> --repo <repo> --exit-status --interval 15    # no gctrl equivalent
 ```
 
-`gctrl gh run watch` exits with:
+`gh run watch --exit-status` exits with:
 
 - `0` — run succeeded
-- `1` — run failed (return to step 1 with `cycle + 1`)
-- `3` — cancelled / other (stop and report)
+- non-zero — run failed or was cancelled; `gctrl gh runs view <run_id>` shows which. A failure returns to step 1 with `cycle + 1`; a cancellation stops and reports.
 
 ### 8. Loop or stop
 

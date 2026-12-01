@@ -41,7 +41,7 @@ name: dispatch                       # lowercase-kebab, matches parent dir, ≤6
 description: |                       # ≤1024 chars — this is the *search surface*
   Prepare a dispatch recommendation for agent work on an issue — gather
   context and suggest an execution plan.
-allowed-tools: Bash(gctrl:*) Read Grep  # advisory; enforced by Guardrails
+allowed-tools: Bash(gctrl board issues view *) Read Grep  # advisory; enforced by Guardrails
 license: Apache-2.0                  # optional
 compatibility:                       # optional
   hosts: ["claude-code", "gctrl"]
@@ -127,7 +127,9 @@ The model activates a skill by reading `SKILL.md` via its existing Read tool (no
 
 ## 5. `allowed-tools` Enforcement
 
-`allowed-tools` is the skill's declared capability footprint — e.g. `Bash(gctrl:*) Read Grep`. It is **advisory in the file** and **authoritative at the Guardrails boundary**.
+`allowed-tools` is the skill's declared capability footprint — e.g. `Bash(gctrl board issues list *) Read Grep`. It is **advisory in the file** and **authoritative at the Guardrails boundary**.
+
+A skill reads issue bodies, PR text and CI logs that anyone can write, so its `allowed-tools` lists the exact subcommands its procedure runs (`Bash(gctrl gh prs view *)`, not `Bash(gctrl gh:*)`). No skill lists `gctrl gh exec`, a bare program prefix such as `Bash(git:*)` or `Bash(pnpm:*)`, or a wildcard before the subcommand.
 
 **Enforcement rule:** when an agent session attempts a tool call, Guardrails compares the call against the **union** of:
 
@@ -219,7 +221,7 @@ M0 and M1 unlock the user-visible value; M2 is the correctness gate; M3 and M4 a
 ---
 name: dispatch
 description: Prepare a dispatch recommendation for agent work on a board issue — gather context, check guardrails, suggest an execution plan and persona.
-allowed-tools: Bash(gctrl board:*) Bash(gctrl sessions:*) Bash(gctrl gh:*) Read
+allowed-tools: Bash(gctrl board issues view *) Bash(gctrl gh prs list *) Read
 metadata:
   owner: gctrl-core
   stability: stable
@@ -233,7 +235,7 @@ estimated cost, and any unresolved prerequisites.
 ## Procedure
 
 1. `gctrl board issues view <id>` → fetch issue + blockers
-2. `gctrl gh pr list --linked <id>` → check for in-flight work
+2. `gctrl gh prs list --linked <id>` → check for in-flight work
 3. Match persona by `review_focus` tags (see vault/specs/team/personas.md)
 4. Render WORKFLOW.md template; return dispatch recommendation as JSON
 ```
@@ -244,7 +246,7 @@ estimated cost, and any unresolved prerequisites.
 ---
 name: standup
 description: Produce the daily standup from board + sessions activity over the last 24h.
-allowed-tools: Bash(gctrl board:*) Bash(gctrl sessions:*)
+allowed-tools: Bash(gctrl board issues list *) Bash(gctrl sessions list *)
 ---
 
 # /standup

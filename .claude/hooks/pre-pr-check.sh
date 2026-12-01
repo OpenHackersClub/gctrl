@@ -16,7 +16,7 @@ echo "Pre-PR check: building TypeScript packages..." >&2
 npm run build 2>&1 >&2 || { echo "BUILD FAILED — fix build errors before creating PR" >&2; exit 2; }
 
 echo "Pre-PR check: running biome lint..." >&2
-npx biome lint shell/*/src/ apps/*/src/ 2>&1 >&2 || { echo "LINT FAILED — fix biome lint errors before creating PR" >&2; exit 2; }
+pnpm exec biome lint shell/*/src/ apps/*/src/ 2>&1 >&2 || { echo "LINT FAILED — fix biome lint errors before creating PR" >&2; exit 2; }
 
 echo "Pre-PR checks passed." >&2
 exit 0

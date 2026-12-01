@@ -19,6 +19,15 @@ test-results/
 wrangler.deploy.toml
 .wrangler.deploy.*
 
+# Local Claude Code settings
+.claude/settings.local.json
+
+# Build output of the removed Electron desktop app
+/index.js
+apps/gctrl-desktop/out/
+apps/gctrl-desktop/release/
+apps/gctrl-desktop/resources/
+
 # dotenvx — encrypted .env is safe to commit, plaintext and keys are not
 .env
 .env.*

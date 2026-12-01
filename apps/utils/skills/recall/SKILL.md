@@ -1,7 +1,7 @@
 ---
 name: recall
 description: Gather durable context about an entity (project, issue, module, person) and render it as a compact brief suitable for injecting into a dispatched agent's prompt. Use before dispatch, or at the start of a new session on a familiar topic.
-allowed-tools: Bash(gctrl context:*) Bash(gctrl board:*) Bash(gctrl gh:*) Bash(gctrl sessions:*) Read
+allowed-tools: Bash(gctrl context list *) Bash(gctrl board issues list *) Bash(gctrl board issues view *) Bash(gctrl gh issues view *) Bash(gctrl gh prs list *) Bash(gctrl sessions list *) Read
 metadata:
   owner: gctrl-core
   stability: alpha
@@ -34,7 +34,7 @@ Do NOT use to dump everything known about an entity — that defeats progressive
 Accept flexible references:
 
 - Exact entity id → use as-is.
-- Board/GitHub issue number → resolve via `gctrl board issues view` / `gctrl gh issue view`, use the inferred entity id.
+- Board/GitHub issue number → resolve via `gctrl board issues view` / `gctrl gh issues view`, use the inferred entity id.
 - Fuzzy module/path name → match against `context_entries.path` prefixes.
 
 If the reference is ambiguous, list candidates on stderr and exit 3.
@@ -46,7 +46,7 @@ If the reference is ambiguous, list candidates on stderr and exit 3.
 | Observations | `gctrl context list --tags "entity:<id>,kind:observation" --format json` | Recency × confidence |
 | Decisions / specs | `gctrl context list --tags "entity:<id>,aspect:decision" --format json` | Recency |
 | Board issues | `gctrl board issues list --related <id> --limit 10 --format json` | Open first, then by recency |
-| GitHub PRs | `gctrl gh pr list --linked <id> --state all --limit 10 --format json` | Merged-recent > open > closed-stale |
+| GitHub PRs | `gctrl gh prs list --linked <id> --state all --limit 10 --format json` | Merged-recent > open > closed-stale |
 | Recent sessions | `gctrl sessions list --entity <id> --limit 5 --format json` | Cost-weighted recency |
 
 Fall back gracefully — if a source is unavailable (driver off, entity has no linked PRs), skip it and note on stderr.
