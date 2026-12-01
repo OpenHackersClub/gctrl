@@ -4,7 +4,7 @@ use crate::adapter::{Adapter, RunRecord, ScanCtx};
 use crate::claude::ClaudeAdapter;
 use crate::codex::CodexAdapter;
 use crate::hermes::HermesAdapter;
-use crate::kernel_maps::{KernelMaps, MapUpdate};
+use crate::kernel_maps::{valid_native_id, KernelMaps, MapUpdate, NATIVE_ID_PATTERN};
 use crate::model::{
     AgentRun, Harness, Hidden, ListResponse, LiveInfo, LiveStatus, MapRef, RunLinks, RunState,
     SessionMap,
@@ -14,7 +14,9 @@ use crate::procs;
 use crate::project::Resolver;
 use chrono::{DateTime, SecondsFormat, Utc};
 use gctrl_mac_comm::launch::{shell_command, LaunchRequest};
+use gctrl_mac_comm::CommError;
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -107,6 +109,23 @@ struct Inner {
     refreshed: Option<Instant>,
 }
 
+/// Resolves the local process on the other end of a loopback connection.
+pub type PeerPid = fn(SocketAddr) -> Option<u32>;
+
+/// Who sent a request, as the process table tells it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Caller {
+    /// A process inside the live run with this id: the run's own process
+    /// or one of its descendants.
+    Run(String),
+    /// A local process outside every live run, such as the desktop app or
+    /// the operator's shell.
+    Outside,
+    /// The sending process is unknown: the server recorded no peer address,
+    /// or lsof could not attribute the socket.
+    Unknown,
+}
+
 pub struct AgentIndex {
     inner: Mutex<Inner>,
     reported: KernelMaps,
@@ -114,6 +133,7 @@ pub struct AgentIndex {
     operations: Mutex<Operations>,
     /// Gather windows whose initial shell no run has used yet.
     fresh_windows: Mutex<std::collections::HashSet<i64>>,
+    peer_pid: PeerPid,
 }
 
 #[derive(Default)]
@@ -220,13 +240,41 @@ fn rfc3339(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-/// Fixed resume templates (spec § Open and resume).
-pub fn launch_request(harness: Harness, native_id: &str, cwd: &str) -> LaunchRequest {
-    LaunchRequest {
+/// The live run whose process is `pid` or its nearest ancestor.
+pub fn owning_run(
+    runs: &[AgentRun],
+    procs: &HashMap<u32, procs::Proc>,
+    pid: u32,
+) -> Option<String> {
+    let live: HashMap<u32, &str> = runs
+        .iter()
+        .filter_map(|r| r.live.as_ref().map(|l| (l.pid, r.id.as_str())))
+        .collect();
+    procs::ancestors(procs, pid)
+        .into_iter()
+        .find_map(|p| live.get(&p).map(|id| id.to_string()))
+}
+
+/// Fixed resume templates (spec § Open and resume). The native id comes
+/// from a harness store any local process can write, so it must pass
+/// [`valid_native_id`] before it becomes a resume argument: an id such as
+/// `--dangerously-skip-permissions` would otherwise read as a flag.
+pub fn launch_request(
+    harness: Harness,
+    native_id: &str,
+    cwd: &str,
+) -> Result<LaunchRequest, CommError> {
+    if !valid_native_id(native_id) {
+        return Err(CommError::Validation {
+            field: "native_id",
+            pattern: NATIVE_ID_PATTERN,
+        });
+    }
+    Ok(LaunchRequest {
         cwd: cwd.to_string(),
         argv: harness.resume_argv(native_id),
         prompt_file: None,
-    }
+    })
 }
 
 impl AgentIndex {
@@ -259,7 +307,14 @@ impl AgentIndex {
             }),
             operations: Mutex::new(Operations::default()),
             fresh_windows: Mutex::new(std::collections::HashSet::new()),
+            peer_pid: procs::tcp_peer_pid,
         }
+    }
+
+    /// Replace how a connection's process is found (tests).
+    pub fn with_peer_pid(mut self, peer_pid: PeerPid) -> Self {
+        self.peer_pid = peer_pid;
+        self
     }
 
     /// Where first prompts for new runs are written.
@@ -300,19 +355,20 @@ impl AgentIndex {
         runs
     }
 
-    /// The live run whose process is `pid` or its nearest ancestor: the run
-    /// a command started inside an agent session belongs to. The index is
-    /// refreshed first, so a session started inside another session's shell
-    /// resolves to itself, not to the older session around it.
-    pub fn run_for_process(&self, pid: u32, now: DateTime<Utc>) -> Option<String> {
-        let runs = self.refresh(now);
-        let live: HashMap<u32, &str> = runs
-            .iter()
-            .filter_map(|r| r.live.as_ref().map(|l| (l.pid, r.id.as_str())))
-            .collect();
-        procs::ancestors(&procs::snapshot(), pid)
-            .into_iter()
-            .find_map(|p| live.get(&p).map(|id| id.to_string()))
+    /// Classify the process that sent a request from `peer` against `runs`.
+    pub fn caller(
+        &self,
+        peer: Option<SocketAddr>,
+        runs: &[AgentRun],
+        procs: &HashMap<u32, procs::Proc>,
+    ) -> Caller {
+        let Some(pid) = peer.and_then(self.peer_pid) else {
+            return Caller::Unknown;
+        };
+        match owning_run(runs, procs, pid) {
+            Some(id) => Caller::Run(id),
+            None => Caller::Outside,
+        }
     }
 
     /// Apply a map update reported for run `id`; the next list reflects it.
@@ -457,8 +513,9 @@ fn build_run(resolver: &mut Resolver, r: RunRecord, now: DateTime<Utc>) -> Agent
     let resolved = resolver.resolve(&r.cwd, r.origin.as_deref());
     let cwd_exists = Path::new(&r.cwd).is_dir();
     let resume_command = cwd_exists
-        .then(|| shell_command(&launch_request(r.harness, &r.native_id, &r.cwd)).ok())
-        .flatten();
+        .then(|| launch_request(r.harness, &r.native_id, &r.cwd).ok())
+        .flatten()
+        .and_then(|req| shell_command(&req).ok());
     let state = derive_state(r.archived, r.live.as_ref());
     AgentRun {
         id: format!("{}:{}", r.harness.prefix(), r.identity),
@@ -671,20 +728,51 @@ mod tests {
 
     #[test]
     fn launch_templates() {
-        let c = launch_request(Harness::ClaudeCode, CLAUDE_SID, "/w/api");
+        let c = launch_request(Harness::ClaudeCode, CLAUDE_SID, "/w/api").unwrap();
         assert_eq!(c.argv, vec!["claude", "--resume", CLAUDE_SID]);
-        let x = launch_request(Harness::Codex, CODEX_ID, "/w/api");
+        let x = launch_request(Harness::Codex, CODEX_ID, "/w/api").unwrap();
         assert_eq!(
             x.argv,
             vec!["codex", "resume", "-c", "tui.resume_cwd=current", CODEX_ID]
         );
-        let h = launch_request(Harness::Hermes, "20260420_134853_5501ee", "/w/api");
+        let h = launch_request(Harness::Hermes, "20260420_134853_5501ee", "/w/api").unwrap();
         assert_eq!(h.argv, vec!["hermes", "--resume", "20260420_134853_5501ee"]);
-        let p = launch_request(Harness::Pi, CODEX_ID, "/w/api");
+        let p = launch_request(Harness::Pi, CODEX_ID, "/w/api").unwrap();
         assert_eq!(p.argv, vec!["pi", "--session", CODEX_ID]);
         for harness in Harness::ALL {
-            assert!(shell_command(&launch_request(harness, CLAUDE_SID, "/w/api")).is_ok());
+            assert!(shell_command(&launch_request(harness, CLAUDE_SID, "/w/api").unwrap()).is_ok());
         }
+    }
+
+    #[test]
+    fn a_native_id_that_reads_as_a_flag_never_reaches_the_resume_argv() {
+        for id in ["--dangerously-skip-permissions", "-c", ".x", "", "a b"] {
+            for harness in Harness::ALL {
+                let err = launch_request(harness, id, "/w/api").unwrap_err();
+                assert!(
+                    matches!(
+                        err,
+                        CommError::Validation {
+                            field: "native_id",
+                            ..
+                        }
+                    ),
+                    "{id:?}"
+                );
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let mut resolver = Resolver::new(tmp.path().to_path_buf());
+        let rec = RunRecord::new(
+            Harness::ClaudeCode,
+            "--dangerously-skip-permissions".into(),
+            tmp.path().to_string_lossy().into_owned(),
+            Utc::now(),
+        );
+        assert_eq!(
+            build_run(&mut resolver, rec, Utc::now()).resume_command,
+            None
+        );
     }
 
     fn transcript(cwd: &str, ts: &str, entry: &str) -> String {

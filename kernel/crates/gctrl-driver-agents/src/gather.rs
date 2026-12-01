@@ -13,6 +13,7 @@
 //! permission fails the call without touching a run.
 
 use crate::index::{launch_request, AgentIndex, RunClaim};
+use crate::kernel_maps::valid_native_id;
 use crate::model::{AgentRun, GatherItem, GatherResponse, LiveInfo, LiveStatus};
 use crate::procs;
 use chrono::Utc;
@@ -106,6 +107,10 @@ fn plan(run: Option<&AgentRun>, queued: bool) -> Plan {
     if !run.cwd_exists {
         return Plan::Skip("cwd_missing");
     }
+    // Checked before a live run is stopped, which it could not resume.
+    if !valid_native_id(&run.native_id) {
+        return Plan::Skip("invalid_id");
+    }
     match &run.live {
         None => Plan::Resume,
         Some(l) if l.tty.is_none() => Plan::Skip("no_tty"),
@@ -190,7 +195,7 @@ async fn still_idle(index: &Arc<AgentIndex>, id: &str, ops: &impl GatherOps) -> 
 /// Type `run`'s resume command into the gather window, falling back to a
 /// new window when that one was closed.
 async fn resume_into(index: &AgentIndex, window_id: i64, run: &AgentRun) -> Result<(), CommError> {
-    let req = launch_request(run.harness, &run.native_id, &run.cwd);
+    let req = launch_request(run.harness, &run.native_id, &run.cwd)?;
     let reuse = index.take_fresh_window(window_id);
     match gctrl_mac_comm::open_tab_in_window(window_id, &req, reuse).await {
         Ok(_) => Ok(()),
@@ -280,6 +285,7 @@ async fn gather_claimed<O: GatherOps>(
         .and_then(|(_, r, _, _)| *r);
     let seed_req: Vec<_> = seed
         .map(|r| launch_request(r.harness, &r.native_id, &r.cwd))
+        .transpose()?
         .into_iter()
         .collect();
     if let Some(seed) = seed {
@@ -693,6 +699,12 @@ mod tests {
         assert_eq!(plan(Some(&unknown), false), Plan::Queue);
         let headless = run(live(LiveStatus::Idle, None), true);
         assert_eq!(plan(Some(&headless), false), Plan::Skip("no_tty"));
+        // A run whose id could not be resumed is never stopped.
+        let flag = AgentRun {
+            native_id: "--dangerously-skip-permissions".into(),
+            ..idle
+        };
+        assert_eq!(plan(Some(&flag), false), Plan::Skip("invalid_id"));
     }
 
     #[test]
@@ -757,7 +769,9 @@ mod tests {
             .expect("queued conversation survives compression");
         assert_eq!(queued.native_id, "child");
         assert_eq!(
-            launch_request(queued.harness, &queued.native_id, &queued.cwd).argv,
+            launch_request(queued.harness, &queued.native_id, &queued.cwd)
+                .unwrap()
+                .argv,
             ["hermes", "--resume", "child"]
         );
         assert_eq!(index.gather_queue(), [queued_id]);

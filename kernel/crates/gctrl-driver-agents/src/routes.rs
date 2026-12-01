@@ -1,12 +1,14 @@
 //! `/api/agents/*` routes. Contract: spec § HTTP API.
 
 use crate::gather::{gather, GatherRequest};
-use crate::index::{launch_request, AgentIndex, ListOptions};
+use crate::index::{launch_request, owning_run, AgentIndex, Caller, ListOptions};
+use crate::kernel_maps::valid_run_id;
 use crate::model::{AgentRun, Harness, LiveStatus, MapHandoff, OpenResponse};
+use crate::procs;
 use crate::start::{self, PromptError};
 use axum::{
-    extract::{Path, Query, State},
-    http::StatusCode,
+    extract::{ConnectInfo, FromRequestParts, Path, Query, State},
+    http::{request::Parts, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -17,8 +19,50 @@ use gctrl_mac_comm::{
     CommError,
 };
 use serde::Deserialize;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
+
+/// The TCP peer of a request, when the server records connection info
+/// (`into_make_service_with_connect_info`).
+struct Peer(Option<SocketAddr>);
+
+impl<S: Send + Sync> FromRequestParts<S> for Peer {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        Ok(Peer(
+            parts
+                .extensions
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|c| c.0),
+        ))
+    }
+}
+
+/// Who sent the request, classified against `runs`.
+async fn caller(index: &Arc<AgentIndex>, peer: Peer, runs: Vec<AgentRun>) -> Caller {
+    let idx = Arc::clone(index);
+    tokio::task::spawn_blocking(move || idx.caller(peer.0, &runs, &procs::snapshot()))
+        .await
+        .unwrap_or(Caller::Unknown)
+}
+
+/// Starting a run or approving a hand-off types caller-chosen text into a
+/// terminal, so a process inside an agent run may not do either: the
+/// operator's client (the desktop app, a shell) runs outside every run.
+fn refuse_from_inside_a_run(caller: &Caller, what: &str) -> Option<Response> {
+    match caller {
+        Caller::Run(owner) => Some(
+            (
+                StatusCode::FORBIDDEN,
+                format!("{what} comes from the operator, not from inside agent run {owner}"),
+            )
+                .into_response(),
+        ),
+        Caller::Outside | Caller::Unknown => None,
+    }
+}
 
 /// List calls reuse an index refreshed within this window.
 const LIST_MAX_AGE: Duration = Duration::from_secs(2);
@@ -130,7 +174,10 @@ async fn open(
     if !run.cwd_exists {
         return (StatusCode::CONFLICT, "cwd_missing").into_response();
     }
-    let req = launch_request(run.harness, &run.native_id, &run.cwd);
+    let req = match launch_request(run.harness, &run.native_id, &run.cwd) {
+        Ok(r) => r,
+        Err(e) => return comm_error(e),
+    };
     let command = match shell_command(&req) {
         Ok(c) => c,
         Err(e) => return comm_error(e),
@@ -181,6 +228,7 @@ struct StartBody {
 async fn start_run(
     State(index): State<Arc<AgentIndex>>,
     Query(p): Query<OpenParams>,
+    peer: Peer,
     Json(body): Json<StartBody>,
 ) -> Response {
     let Some(argv) = body.harness.start_argv() else {
@@ -203,6 +251,11 @@ async fn start_run(
         Ok(r) => r,
         Err(resp) => return resp,
     };
+    if let Some(refused) =
+        refuse_from_inside_a_run(&caller(&index, peer, all.clone()).await, "starting a run")
+    {
+        return refused;
+    }
     let Some(project) = start::options(&all)
         .projects
         .into_iter()
@@ -304,6 +357,7 @@ async fn approve(
     State(index): State<Arc<AgentIndex>>,
     Path(id): Path<String>,
     Query(p): Query<OpenParams>,
+    peer: Peer,
     Json(body): Json<ApproveBody>,
 ) -> Response {
     // Busy or idle must be current: see approve_target.
@@ -311,6 +365,11 @@ async fn approve(
         Ok(r) => r,
         Err(resp) => return resp,
     };
+    if let Some(refused) =
+        refuse_from_inside_a_run(&caller(&index, peer, all.clone()).await, "an approval")
+    {
+        return refused;
+    }
     let Some(run) = all.into_iter().find(|x| x.id == id) else {
         return (StatusCode::NOT_FOUND, "unknown run").into_response();
     };
@@ -342,50 +401,106 @@ async fn gather_runs(
     }
 }
 
-async fn update_map(
-    State(index): State<Arc<AgentIndex>>,
-    Path(id): Path<String>,
-    Json(upd): Json<crate::kernel_maps::MapUpdate>,
-) -> Response {
-    let idx = Arc::clone(&index);
-    match tokio::task::spawn_blocking(move || idx.update_map(&id, upd)).await {
-        Ok(Ok(map)) => Json(map).into_response(),
-        Ok(Err(e)) => (StatusCode::BAD_REQUEST, e).into_response(),
+type MapResult = Result<serde_json::Value, (StatusCode, String)>;
+
+fn map_response(res: Result<MapResult, tokio::task::JoinError>) -> Response {
+    match res {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) => e.into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
 }
 
+/// The run whose map the request may write: the live run that holds the
+/// sending process, found from the connection, never from the body.
+/// `pid`, when the body names one, must belong to the same run. The index
+/// is refreshed first, so a session started inside another session's shell
+/// resolves to itself.
+fn writer_run(
+    index: &AgentIndex,
+    peer: Option<SocketAddr>,
+    pid: Option<u32>,
+) -> Result<String, (StatusCode, String)> {
+    let runs = index.refresh(Utc::now());
+    let procs = procs::snapshot();
+    let Caller::Run(owner) = index.caller(peer, &runs, &procs) else {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "a map is written only by a process inside its live agent run".into(),
+        ));
+    };
+    if let Some(pid) = pid {
+        if owning_run(&runs, &procs, pid).as_deref() != Some(owner.as_str()) {
+            return Err((
+                StatusCode::FORBIDDEN,
+                format!("process {pid} is not inside run {owner}"),
+            ));
+        }
+    }
+    Ok(owner)
+}
+
+async fn update_map(
+    State(index): State<Arc<AgentIndex>>,
+    Path(id): Path<String>,
+    peer: Peer,
+    Json(upd): Json<crate::kernel_maps::MapUpdate>,
+) -> Response {
+    if !valid_run_id(&id) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "id must be <harness>:<native id> with a known harness",
+        )
+            .into_response();
+    }
+    let idx = Arc::clone(&index);
+    map_response(
+        tokio::task::spawn_blocking(move || -> MapResult {
+            let owner = writer_run(&idx, peer.0, None)?;
+            if owner != id {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    format!("a process inside run {owner} cannot write the map of {id}"),
+                ));
+            }
+            let map = idx
+                .update_map(&id, upd)
+                .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+            serde_json::to_value(map)
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+        })
+        .await,
+    )
+}
+
 /// A map update from a command running inside an agent session, which
-/// names its own process instead of a run id.
+/// knows its own process but not its run id.
 #[derive(Deserialize)]
 struct ProcessMap {
-    pid: u32,
+    /// Optional: when given, it must belong to the same run as the process
+    /// that sent the request.
+    #[serde(default)]
+    pid: Option<u32>,
     #[serde(flatten)]
     update: crate::kernel_maps::MapUpdate,
 }
 
 async fn update_map_by_process(
     State(index): State<Arc<AgentIndex>>,
+    peer: Peer,
     Json(body): Json<ProcessMap>,
 ) -> Response {
     let idx = Arc::clone(&index);
-    let res =
-        tokio::task::spawn_blocking(move || match idx.run_for_process(body.pid, Utc::now()) {
-            None => Err((
-                StatusCode::NOT_FOUND,
-                format!("no live agent run owns process {}", body.pid),
-            )),
-            Some(id) => idx
-                .update_map(&id, body.update)
-                .map(|map| serde_json::json!({ "id": id, "map": map }))
-                .map_err(|e| (StatusCode::BAD_REQUEST, e)),
+    map_response(
+        tokio::task::spawn_blocking(move || -> MapResult {
+            let owner = writer_run(&idx, peer.0, body.pid)?;
+            let map = idx
+                .update_map(&owner, body.update)
+                .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+            Ok(serde_json::json!({ "id": owner, "map": map }))
         })
-        .await;
-    match res {
-        Ok(Ok(v)) => Json(v).into_response(),
-        Ok(Err(e)) => e.into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
-    }
+        .await,
+    )
 }
 
 async fn cancel_gather(State(index): State<Arc<AgentIndex>>, Path(id): Path<String>) -> StatusCode {
@@ -459,34 +574,90 @@ mod tests {
         router::<()>(Arc::new(AgentIndex::new(Paths::from_home(home))))
     }
 
+    /// A fake home whose run `claude:SID` is live, with the test process
+    /// standing in for the Claude session.
+    fn live_home(tmp: &std::path::Path) {
+        let cwd = tmp.join("api");
+        std::fs::create_dir_all(&cwd).unwrap();
+        fake_home(tmp, cwd.to_str().unwrap());
+        let me = std::process::id();
+        let start = crate::procs::snapshot()
+            .get(&me)
+            .map(|p| p.lstart.clone())
+            .unwrap_or_default();
+        let sessions = tmp.join(".claude/sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(
+            sessions.join(format!("{me}.json")),
+            serde_json::json!({"pid": me, "sessionId": SID, "cwd": cwd, "status": "idle", "procStart": start})
+                .to_string(),
+        )
+        .unwrap();
+    }
+
+    /// The sender is the test process, inside the live run.
+    fn from_inside(_: SocketAddr) -> Option<u32> {
+        Some(std::process::id())
+    }
+
+    /// The sender is a process outside every run (launchd stands in).
+    fn from_outside(_: SocketAddr) -> Option<u32> {
+        Some(1)
+    }
+
+    fn peer() -> ConnectInfo<SocketAddr> {
+        ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 50_000)))
+    }
+
+    /// POST `body` to `uri`, from the recorded peer when `with_peer`.
+    async fn post_from(
+        index: &Arc<AgentIndex>,
+        uri: &str,
+        body: serde_json::Value,
+        with_peer: bool,
+    ) -> (StatusCode, serde_json::Value) {
+        let mut req = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "application/json");
+        if with_peer {
+            req = req.extension(peer());
+        }
+        let resp = router::<()>(Arc::clone(index))
+            .oneshot(req.body(Body::from(body.to_string())).unwrap())
+            .await
+            .unwrap();
+        let status = resp.status();
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let json = serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| serde_json::Value::String(String::from_utf8_lossy(&bytes).into()));
+        (status, json)
+    }
+
     #[tokio::test]
     async fn reported_map_shows_on_the_run_and_only_in_detail() {
         let tmp = tempfile::tempdir().unwrap();
-        let cwd = tmp.path().join("api");
-        std::fs::create_dir_all(&cwd).unwrap();
-        fake_home(tmp.path(), cwd.to_str().unwrap());
-        let index = Arc::new(AgentIndex::new(Paths::from_home(tmp.path())));
-        let post = |body: serde_json::Value| {
-            router::<()>(Arc::clone(&index)).oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri(format!("/api/agents/claude:{SID}/map"))
-                    .header("content-type", "application/json")
-                    .body(Body::from(body.to_string()))
-                    .unwrap(),
-            )
-        };
-        let bad = post(serde_json::json!({"status": "sleeping"}))
-            .await
-            .unwrap();
-        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
-        let ok = post(
+        live_home(tmp.path());
+        let index =
+            Arc::new(AgentIndex::new(Paths::from_home(tmp.path())).with_peer_pid(from_inside));
+        let uri = format!("/api/agents/claude:{SID}/map");
+        let (status, _) = post_from(
+            &index,
+            &uri,
+            serde_json::json!({"status": "sleeping"}),
+            true,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _) = post_from(
+            &index,
+            &uri,
             serde_json::json!({"goal": "Ship the API", "status": "blocked",
             "steps": [{"text": "tests", "status": "in_progress"}]}),
+            true,
         )
-        .await
-        .unwrap();
-        assert_eq!(ok.status(), StatusCode::OK);
+        .await;
+        assert_eq!(status, StatusCode::OK);
 
         let (_, list) = call(router::<()>(Arc::clone(&index)), "GET", "/api/agents").await;
         let run = &list["runs"][0];
@@ -507,46 +678,116 @@ mod tests {
     #[tokio::test]
     async fn a_command_reports_through_its_process() {
         let tmp = tempfile::tempdir().unwrap();
-        let cwd = tmp.path().join("api");
-        std::fs::create_dir_all(&cwd).unwrap();
-        fake_home(tmp.path(), cwd.to_str().unwrap());
-        // The test process stands in for the live Claude session.
+        live_home(tmp.path());
+        let index =
+            Arc::new(AgentIndex::new(Paths::from_home(tmp.path())).with_peer_pid(from_inside));
         let me = std::process::id();
-        let start = crate::procs::snapshot()
-            .get(&me)
-            .map(|p| p.lstart.clone())
-            .unwrap_or_default();
-        let sessions = tmp.path().join(".claude/sessions");
-        std::fs::create_dir_all(&sessions).unwrap();
-        std::fs::write(
-            sessions.join(format!("{me}.json")),
-            serde_json::json!({"pid": me, "sessionId": SID, "cwd": cwd, "status": "idle", "procStart": start})
-                .to_string(),
-        )
-        .unwrap();
-        let index = Arc::new(AgentIndex::new(Paths::from_home(tmp.path())));
-        let post = |pid: u32| {
-            router::<()>(Arc::clone(&index)).oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/api/agents/map")
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        serde_json::json!({"pid": pid, "summary": "tests pass"}).to_string(),
-                    ))
-                    .unwrap(),
-            )
+        let body = |pid: Option<u32>| {
+            let mut b = serde_json::json!({"summary": "tests pass"});
+            if let Some(pid) = pid {
+                b["pid"] = pid.into();
+            }
+            b
         };
-        let ok = post(me).await.unwrap();
-        assert_eq!(ok.status(), StatusCode::OK);
-        let body: serde_json::Value =
-            serde_json::from_slice(&ok.into_body().collect().await.unwrap().to_bytes()).unwrap();
-        assert_eq!(body["id"], format!("claude:{SID}"));
-        assert_eq!(body["map"]["summary"], "tests pass");
+        for pid in [Some(me), None] {
+            let (status, body) = post_from(&index, "/api/agents/map", body(pid), true).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(body["id"], format!("claude:{SID}"));
+            assert_eq!(body["map"]["summary"], "tests pass");
+        }
+        // A pid outside the sender's run is refused.
+        let (status, _) =
+            post_from(&index, "/api/agents/map", body(Some(u32::MAX - 1)), true).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn only_a_process_inside_the_run_writes_its_map() {
+        let tmp = tempfile::tempdir().unwrap();
+        live_home(tmp.path());
+        let paths = || Paths::from_home(tmp.path());
+        let own = format!("/api/agents/claude:{SID}/map");
+        let other = "/api/agents/claude:0b7c1d2e-7f30-4a41-8b6c-7d8e9f010203/map";
+        let goal = serde_json::json!({"goal": "rewritten"});
+
+        let outside = Arc::new(AgentIndex::new(paths()).with_peer_pid(from_outside));
+        let unknown = Arc::new(AgentIndex::new(paths()).with_peer_pid(|_| None));
+        let inside = Arc::new(AgentIndex::new(paths()).with_peer_pid(from_inside));
+        for index in [&outside, &unknown] {
+            assert_eq!(
+                post_from(index, &own, goal.clone(), true).await.0,
+                StatusCode::FORBIDDEN
+            );
+            assert_eq!(
+                post_from(index, "/api/agents/map", goal.clone(), true)
+                    .await
+                    .0,
+                StatusCode::FORBIDDEN
+            );
+        }
+        // No recorded peer: the writer cannot be placed in a run.
         assert_eq!(
-            post(u32::MAX - 1).await.unwrap().status(),
-            StatusCode::NOT_FOUND
+            post_from(&inside, &own, goal.clone(), false).await.0,
+            StatusCode::FORBIDDEN
         );
+        // A run's process cannot write another run's map.
+        let (status, msg) = post_from(&inside, other, goal.clone(), true).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(msg.as_str().unwrap().contains("cannot write the map"));
+        assert_eq!(
+            post_from(&inside, "/api/agents/claude:--x/map", goal.clone(), true)
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+        // Nothing was stored by the refused writes.
+        let (_, one) = call(
+            router::<()>(Arc::clone(&inside)),
+            "GET",
+            &format!("/api/agents/claude:{SID}"),
+        )
+        .await;
+        assert_ne!(one["goal"], "rewritten");
+        assert_eq!(post_from(&inside, &own, goal, true).await.0, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_process_inside_a_run_cannot_start_a_run_or_approve() {
+        let tmp = tempfile::tempdir().unwrap();
+        live_home(tmp.path());
+        let inside =
+            Arc::new(AgentIndex::new(Paths::from_home(tmp.path())).with_peer_pid(from_inside));
+        let (status, msg) = post_from(
+            &inside,
+            "/api/agents?dry_run=true",
+            serde_json::json!({"project": "api", "harness": "claude-code", "prompt": "hi"}),
+            true,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{msg}");
+        let approve = serde_json::json!({"n": 1, "expected": {
+            "n": 1, "who": "operator", "type": "signoff", "action": "Merge #247"
+        }});
+        let (status, _) = post_from(
+            &inside,
+            &format!("/api/agents/claude:{SID}/approve?dry_run=true"),
+            approve.clone(),
+            true,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        // The operator's client, outside every run, gets past the check.
+        let outside =
+            Arc::new(AgentIndex::new(Paths::from_home(tmp.path())).with_peer_pid(from_outside));
+        let (status, _) = post_from(
+            &outside,
+            &format!("/api/agents/claude:{SID}/approve?dry_run=true"),
+            approve,
+            true,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "no such hand-off row");
     }
 
     #[tokio::test]
@@ -794,11 +1035,23 @@ mod tests {
             );
             assert!(refused(&r, 1).contains("mid-turn"));
         }
-        let mut replaced = idle.clone();
-        replaced.map.as_mut().unwrap().handoffs[0].action = "Approve another change".into();
-        let error = approve_target(&replaced, 2, &expected(2)).unwrap_err();
-        assert_eq!(error.0, StatusCode::CONFLICT);
-        assert!(error.1.contains("changed"));
+        // Any difference from the row the operator saw refuses the approval.
+        let edits: [fn(&mut MapHandoff); 5] = [
+            |h| h.action = "Approve another change".into(),
+            |h| h.why = Some("added later".into()),
+            |h| h.who = "agent".into(),
+            |h| h.kind = "ops".into(),
+            |h| h.pinned = true,
+        ];
+        for edit in edits {
+            let mut replaced = idle.clone();
+            edit(&mut replaced.map.as_mut().unwrap().handoffs[0]);
+            let error = approve_target(&replaced, 2, &expected(2)).unwrap_err();
+            assert_eq!(error.0, StatusCode::CONFLICT);
+            assert!(error.1.contains("changed"));
+        }
+        // The row number in the body and in the expected row must agree.
+        assert!(approve_target(&idle, 2, &expected(1)).is_err());
     }
 
     #[tokio::test]
@@ -818,13 +1071,9 @@ mod tests {
         };
         let table = "| \\ | Who | Type | Action | Why |\n| --- | --- | --- | --- | --- |\n\
                      | \\1 | 🙋🏻‍♂️ operator | ✍️ [SignOff] | Merge #247 | |\n";
-        let r = post(
-            format!("/api/agents/claude:{SID}/map"),
-            serde_json::json!({ "reply": table }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(r.status(), StatusCode::OK);
+        let reply: crate::kernel_maps::MapUpdate =
+            serde_json::from_value(serde_json::json!({ "reply": table })).unwrap();
+        index.update_map(&format!("claude:{SID}"), reply).unwrap();
         let approve = format!("/api/agents/claude:{SID}/approve?dry_run=true");
         let stale = serde_json::json!({
             "n": 1,
