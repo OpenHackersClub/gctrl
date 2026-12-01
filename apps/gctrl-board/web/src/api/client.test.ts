@@ -187,7 +187,6 @@ describe("api client request paths", () => {
   })
 
   it("agents.start POSTs the project, harness and prompt to /api/agents", async () => {
-    setDesktop(undefined)
     const body = { project: "api", harness: "claude-code" as const, prompt: "fix the build" }
     await api.agents.start(body)
     expect(fetchMock.mock.calls[0][0]).toBe("/api/agents")
