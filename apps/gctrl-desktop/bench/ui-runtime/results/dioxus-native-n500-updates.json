@@ -1,0 +1,49 @@
+{
+  "target": "dioxus-native",
+  "n": 500,
+  "updates": 20,
+  "virtual": false,
+  "close": false,
+  "runs": [
+    {
+      "update_ms": 41.0,
+      "update_p95_ms": 44.7,
+      "window_ms": 428,
+      "ready_ms": 499,
+      "footprint_mb": 242.4,
+      "rss_mb": 138.9,
+      "idle_cpu_pct": 0.0,
+      "procs": 1
+    },
+    {
+      "update_ms": 40.3,
+      "update_p95_ms": 42.3,
+      "window_ms": 430,
+      "ready_ms": 477,
+      "footprint_mb": 247.8,
+      "rss_mb": 142.4,
+      "idle_cpu_pct": 0.0,
+      "procs": 1
+    },
+    {
+      "update_ms": 41.1,
+      "update_p95_ms": 45.7,
+      "window_ms": 419,
+      "ready_ms": 480,
+      "footprint_mb": 250.0,
+      "rss_mb": 138.7,
+      "idle_cpu_pct": 0.0,
+      "procs": 1
+    }
+  ],
+  "median": {
+    "update_ms": 41.0,
+    "update_p95_ms": 44.7,
+    "window_ms": 428,
+    "ready_ms": 480,
+    "footprint_mb": 247.8,
+    "rss_mb": 138.9,
+    "idle_cpu_pct": 0.0,
+    "procs": 1
+  }
+}

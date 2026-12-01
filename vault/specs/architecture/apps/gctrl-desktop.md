@@ -1,5 +1,8 @@
 # gctrl Desktop — Native macOS Distribution
 
+> [!info] GPUI replacement planned
+> [adr-desktop-gpui.md](adr-desktop-gpui.md) replaces this Electron build with a native GPUI app, specified in [gctrl-desktop-gpui.md](gctrl-desktop-gpui.md). This document describes the shipping Electron build until the cutover slice ([#258](https://github.com/OpenHackersClub/gctrl/issues/258)) merges.
+
 gctrl Desktop is a **packaging and distribution mode**, not a new application. It bundles the Rust kernel binary together with the React UI from `apps/gctrl-board/web/` (and future apps) into a single signed, notarized macOS `.app` that a user can drag into `/Applications`. macOS is the first target; Windows and Linux are out of scope for v1.
 
 The desktop app preserves every architectural invariant from [os.md](../os.md): the kernel runs as an independent binary, the UI consumes kernel HTTP on `:4318`, and dependency direction stays `App → Shell → Kernel`. From the kernel's perspective, the desktop app is identical to local-dev mode — a renderer process that talks HTTP. The Electron shell is a thin packaging layer, not a runtime the kernel knows about.

@@ -1,0 +1,38 @@
+{
+  "target": "gctrl-app",
+  "n": 500,
+  "runs": [
+    {
+      "window_ms": 595,
+      "ready_ms": null,
+      "footprint_mb": 147.1,
+      "rss_mb": 391.0,
+      "idle_cpu_pct": 0.65,
+      "procs": 4
+    },
+    {
+      "window_ms": 592,
+      "ready_ms": null,
+      "footprint_mb": 147.9,
+      "rss_mb": 386.9,
+      "idle_cpu_pct": 0.7,
+      "procs": 4
+    },
+    {
+      "window_ms": 537,
+      "ready_ms": null,
+      "footprint_mb": 147.3,
+      "rss_mb": 385.2,
+      "idle_cpu_pct": 0.35,
+      "procs": 4
+    }
+  ],
+  "median": {
+    "window_ms": 592,
+    "ready_ms": null,
+    "footprint_mb": 147.3,
+    "rss_mb": 386.9,
+    "idle_cpu_pct": 0.65,
+    "procs": 4
+  }
+}
