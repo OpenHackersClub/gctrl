@@ -1,5 +1,6 @@
 import matter from "gray-matter"
-import { marked } from "marked"
+import { Marked } from "marked"
+import { safeExternalUrl, safeHref } from "./safe-url.ts"
 
 export type RenderedPage = {
   readonly html: string
@@ -91,13 +92,17 @@ export const renderReferencesSection = (refs: ReadonlyArray<ReferenceEntry>): st
         ref.source_page_slug
           ? ` · <a href="/wiki/${encodeURIComponent(ref.source_page_slug)}" class="digest-link">view digest</a>`
           : ""
+      const url = safeExternalUrl(ref.canonical_url)
+      const sourceLink = url
+        ? ` · <a href="${escapeHtml(url)}" rel="noopener noreferrer" target="_blank">↗</a>`
+        : ""
       return (
         `<li id="ref-${ref.n}">` +
         `<a href="#cite-${ref.n}">[${ref.n}]</a> ` +
         `<strong>${escapeHtml(ref.title)}</strong> — ` +
         `<span class="domain-chip">${escapeHtml(ref.domain)}</span>` +
         ` · <time>${escapeHtml(ref.accessed_at)}</time>` +
-        ` · <a href="${escapeHtml(ref.canonical_url)}" rel="noopener noreferrer" target="_blank">↗</a>` +
+        `${sourceLink}` +
         `${digestLink}` +
         `</li>`
       )
@@ -165,12 +170,49 @@ export const warnIfSourceCitedInline = (
   }
 }
 
-marked.setOptions({ gfm: true, breaks: false })
+/**
+ * A link or image URL ready for a double-quoted attribute, or null when its
+ * scheme is not allowed. Percent-encodes like marked's own `cleanUrl`, then
+ * HTML-escapes so entity-encoded schemes stay inert.
+ */
+const attributeUrl = (href: string): string | null => {
+  const safe = safeHref(href)
+  if (safe === null) return null
+  try {
+    return escapeHtml(encodeURI(safe).replace(/%25/g, "%"))
+  } catch {
+    return null
+  }
+}
+
+// Vault markdown is untrusted: raw HTML renders as text, and links and images
+// keep only http(s), mailto and relative targets. Titles and image alt text
+// arrive already escaped from marked's tokenizer.
+const md = new Marked({
+  gfm: true,
+  breaks: false,
+  renderer: {
+    html({ text }) {
+      return escapeHtml(text)
+    },
+    link({ href, title, tokens }) {
+      const text = this.parser.parseInline(tokens)
+      const url = attributeUrl(href)
+      if (url === null) return text
+      return `<a href="${url}"${title ? ` title="${title}"` : ""}>${text}</a>`
+    },
+    image({ href, title, text }) {
+      const url = attributeUrl(href)
+      if (url === null) return text
+      return `<img src="${url}" alt="${text}"${title ? ` title="${title}"` : ""}>`
+    },
+  },
+})
 
 export const renderMarkdown = (raw: string): RenderedPage => {
   const parsed = matter(raw)
   const rewritten = rewriteWikilinks(parsed.content)
-  let html = marked.parse(rewritten, { async: false }) as string
+  let html = md.parse(rewritten, { async: false }) as string
   const fm = (parsed.data ?? {}) as Record<string, unknown>
 
   // Apply citation marker rewriting after wikilink rewriting + standard markdown render.

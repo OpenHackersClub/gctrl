@@ -4,6 +4,7 @@
 // $UBER_VAULT_DIR within one pull cycle.
 
 import matter from "gray-matter"
+import { safeExternalUrl } from "./safe-url.ts"
 import { listUnder, SAFE_KEY_RE } from "./vault.ts"
 
 const SUGGESTED_PREFIX = "calendar/suggested/"
@@ -47,7 +48,8 @@ const decodeSuggestion = (key: string, raw: string): Suggestion | null => {
     ? (fm.links as ReadonlyArray<Record<string, unknown>>)
     : []
   const firstLink = links[0]
-  const url = firstLink ? asString(firstLink.url) : null
+  // Rendered as an <a href>; only http(s) and mailto URLs survive.
+  const url = firstLink ? safeExternalUrl(firstLink.url) : null
   const score = typeof fm.match_score === "number" ? fm.match_score : null
   return {
     key,
