@@ -181,3 +181,32 @@ impl Render for Workspace {
 pub fn new_window_view(route: Route, window: &mut Window, cx: &mut App) -> gpui_kit::Entity<Workspace> {
     cx.new(|cx| Workspace::new(route, window, cx))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kernel::fake::FakeKernel;
+    use crate::testing;
+    use gpui_kit::TestAppContext;
+    use gpui_kit::test::TestWindowExt as _;
+    use std::sync::Arc;
+
+    #[gpui_kit::test]
+    fn sidebar_buttons_switch_the_route(cx: &mut TestAppContext) {
+        testing::init(cx, Arc::new(FakeKernel::new()));
+        let (window, ws) = testing::open_view(cx, |window, cx| {
+            Workspace::new(Route::Agents, window, cx)
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            ws.update(cx, |ws, cx| ws.go("/schedule", window, cx));
+        })
+        .unwrap();
+        cx.update(|cx| {
+            assert_eq!(
+                ws.read(cx).route(),
+                &Route::Schedule { name: None, run_id: None }
+            );
+        });
+    }
+}

@@ -15,3 +15,6 @@ pub mod platform;
 pub mod shell;
 pub mod ui;
 pub mod views;
+
+#[cfg(test)]
+pub mod testing;
