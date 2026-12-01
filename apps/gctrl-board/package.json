@@ -29,7 +29,7 @@
     "@radix-ui/react-tooltip": "^1.2.8",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "effect": "^3.14.0",
+    "effect": "^3.22.5",
     "lucide-react": "^1.11.0",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
@@ -37,7 +37,7 @@
     "tw-animate-css": "^1.4.0"
   },
   "devDependencies": {
-    "@cloudflare/vitest-pool-workers": "^0.9.0",
+    "@cloudflare/vitest-pool-workers": "^0.12.21",
     "@cloudflare/workers-types": "^4.20260405.1",
     "@playwright/test": "^1.60.0",
     "@tailwindcss/vite": "^4.2.2",
@@ -48,7 +48,7 @@
     "tailwindcss": "^4.2.2",
     "tsup": "^8.0.0",
     "typescript": "^5.7",
-    "vite": "^8.0.3",
-    "vitest": "^3.0.0"
+    "vite": "^8.4.0",
+    "vitest": "^3.2.7"
   }
 }

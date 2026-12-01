@@ -1,18 +1,18 @@
 {
   "name": "gctrl",
   "private": true,
-  "packageManager": "pnpm@9.15.9",
+  "packageManager": "pnpm@10.34.9",
   "workspaces": [
     "shell/*",
     "apps/*"
   ],
   "devDependencies": {
-    "@biomejs/biome": "^2.4.9",
+    "@biomejs/biome": "~2.4.10",
     "@dotenvx/dotenvx": "^1.60.0",
-    "@monodon/rust": "^2.3.0",
-    "nx": "^21",
+    "@monodon/rust": "^3.0.0",
+    "nx": "^22.7.9",
     "typescript": "^5.7",
-    "wrangler": "^4.98.0"
+    "wrangler": "^4.169.0"
   },
   "engines": {
     "node": ">=24"
