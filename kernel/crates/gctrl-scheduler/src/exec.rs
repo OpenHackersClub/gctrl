@@ -10,7 +10,9 @@
 //! `ExecOutcome::Refused`:
 //!
 //! 1. `cfg.exec_enabled == true`.
-//! 2. `cfg.exec_allowed_programs` non-empty AND contains `argv[0]` verbatim.
+//! 2. `argv` starts with every element of one usable
+//!    `cfg.exec_allowed_commands` entry (program plus, for an interpreter,
+//!    the script it runs — see `SchedulerConfig::check_exec_command`).
 //! 3. `argv[0]` is an absolute path (starts with `/`).
 //! 4. `argv` is non-empty.
 //! 5. `cwd` is set and absolute.
@@ -30,7 +32,6 @@
 //!   SIGKILL to the process group.
 
 use std::collections::HashSet;
-use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -169,23 +170,7 @@ fn check_gates(argv: &[String], cwd: &str, cfg: &SchedulerConfig) -> Result<(), 
     if argv.is_empty() {
         return Err("argv is empty".into());
     }
-    let bin = &argv[0];
-    if !bin.starts_with('/') {
-        return Err(format!("argv[0] must be an absolute path, got {bin:?}"));
-    }
-    if cfg.exec_allowed_programs.is_empty() {
-        return Err("exec_allowed_programs is empty (no programs permitted)".into());
-    }
-    let bin_path = Path::new(bin);
-    let allowed = cfg
-        .exec_allowed_programs
-        .iter()
-        .any(|p| p.as_path() == bin_path);
-    if !allowed {
-        return Err(format!(
-            "argv[0]={bin:?} not in exec_allowed_programs"
-        ));
-    }
+    cfg.check_exec_command(argv)?;
     if !cwd.starts_with('/') {
         return Err(format!("cwd must be absolute, got {cwd:?}"));
     }
@@ -242,9 +227,55 @@ mod tests {
     fn cfg_with(allowed: Vec<PathBuf>, enabled: bool) -> SchedulerConfig {
         SchedulerConfig {
             exec_enabled: enabled,
-            exec_allowed_programs: allowed,
+            exec_allowed_commands: allowed
+                .into_iter()
+                .map(|p| vec![p.to_string_lossy().into_owned()])
+                .collect(),
             ..SchedulerConfig::default()
         }
+    }
+
+    fn cfg_with_commands(allowed: &[&[&str]]) -> SchedulerConfig {
+        SchedulerConfig {
+            exec_enabled: true,
+            exec_allowed_commands: allowed
+                .iter()
+                .map(|e| e.iter().map(|s| s.to_string()).collect())
+                .collect(),
+            ..SchedulerConfig::default()
+        }
+    }
+
+    #[test]
+    fn refuses_inline_code_through_allowlisted_interpreter() {
+        let cfg = cfg_with_commands(&[&["/usr/bin/node", "/opt/jobs/brief.mjs"]]);
+        let r = check_gates(
+            &[
+                "/usr/bin/node".into(),
+                "-e".into(),
+                "process.exit(0)".into(),
+            ],
+            "/tmp",
+            &cfg,
+        );
+        assert!(r.unwrap_err().contains("exec_allowed_commands"));
+        assert!(check_gates(
+            &[
+                "/usr/bin/node".into(),
+                "/opt/jobs/brief.mjs".into(),
+                "--day".into()
+            ],
+            "/tmp",
+            &cfg
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn bare_interpreter_entry_never_matches() {
+        let cfg = cfg_with_commands(&[&["/bin/sh"]]);
+        let r = check_gates(&["/bin/sh".into(), "-c".into(), "id".into()], "/tmp", &cfg);
+        assert!(r.is_err());
     }
 
     #[test]
@@ -268,7 +299,7 @@ mod tests {
         let cfg = cfg_with(vec![PathBuf::from("/usr/bin/node")], true);
         let r = check_gates(&["/bin/sh".into()], "/tmp", &cfg);
         assert!(r.is_err());
-        assert!(r.unwrap_err().contains("not in exec_allowed_programs"));
+        assert!(r.unwrap_err().contains("exec_allowed_commands"));
     }
 
     #[test]
@@ -313,13 +344,13 @@ mod tests {
 
     #[tokio::test]
     async fn env_keys_filter_allowed_var() {
-        let cfg = cfg_with(vec![PathBuf::from("/usr/bin/env")], true);
+        let cfg = cfg_with(vec![PathBuf::from("/usr/bin/printenv")], true);
         // Set in this process; the spawned env'd child should see exactly
         // those keys we list — and nothing else.
         std::env::set_var("UBER_TEST_ENV_KEEP", "keep_me");
         std::env::set_var("UBER_TEST_ENV_DROP", "leak_me");
         let sched = test_schedule(
-            "/usr/bin/env",
+            "/usr/bin/printenv",
             &[],
             &["UBER_TEST_ENV_KEEP".to_string()],
         );

@@ -63,22 +63,21 @@ Both the runner fiber and the `run_now` HTTP handler MUST branch on `target_kind
 
 ### Security gates (operator opt-in)
 
-`exec` is **disabled by default** and gated behind config that the daemon operator must opt into. Adding `target_kind=exec` rows to `schedules` without this config is rejected at `POST /api/schedules` with 400:
+`exec` is **disabled by default** and gated behind config that the daemon operator must opt into. Adding `target_kind=exec` rows to `schedules` without this config is rejected at `POST /api/schedules` with 400. The daemon reads the gates from its environment at start (`gctrl-cli/src/commands/serve.rs::scheduler_config_from_env`):
 
-```toml
-# ~/.config/gctrl/config.toml  (read at daemon start)
-[scheduler]
-exec_enabled = true
-exec_allowed_programs = [
-  "/Users/<me>/.nvm/versions/node/v20/bin/node",
-  "/usr/local/bin/uv",
-]
+```sh
+GCTRL_SCHEDULER_EXEC_ENABLED=1
+# Colon-separated argv prefixes: program, then the script an interpreter runs.
+GCTRL_SCHEDULER_EXEC_ALLOWED_PROGRAMS="/Users/<me>/.nvm/versions/node/v20/bin/node /Users/<me>/jobs/brief.mjs:/opt/homebrew/bin/uber"
+# Or a JSON array of argv arrays, for paths with spaces or colons:
+GCTRL_SCHEDULER_EXEC_ALLOWED_PROGRAMS='[["/usr/local/bin/uv", "run", "/Users/<me>/My Jobs/digest.py"]]'
 ```
 
 | Gate | What it stops |
 |------|---------------|
 | `exec_enabled: bool` (default `false`) | Accidental enablement. With this flag off, `POST /api/schedules` with `target_kind=exec` returns 400. |
-| `exec_allowed_programs: [PathBuf]` (default `[]`) | Arbitrary-binary execution. `argv[0]` MUST appear verbatim in this list, else create returns 400 and runner refuses to spawn. |
+| `exec_allowed_commands: [[String]]` (default `[]`) | Arbitrary code execution. Each entry is an argv prefix; a schedule's `command` MUST start with every element of one entry, else create and PATCH return 400 and the runner refuses to spawn. Arguments after the prefix are free, so `[node, /jobs/brief.mjs]` admits `node /jobs/brief.mjs --day 2` and refuses `node -e <code>` and `node /tmp/other.mjs`. |
+| No bare interpreters | An entry whose program is an interpreter or launcher (`node`, `deno`, `bun`, `npx`, `python*`, `uv`, `ruby`, `perl`, `php`, `osascript`, `sh`, `bash`, `zsh`, `env`, `xargs`, ...) MUST end with the absolute path of the script it runs. The daemon drops a bare interpreter entry at start with an error log naming the entry and telling the operator to list the script, and the gate check never matches one (`gctrl_core::exec_entry_problem`). |
 | Absolute `argv[0]` requirement | `PATH` injection: with `cwd: /tmp/attacker`, a relative `argv[0]: "node"` would resolve via `PATH` and run a planted binary. Reject anything not starting with `/`. |
 | `Host` header allowlist on the kernel router (`localhost`, `127.0.0.1`, `[::1]`) | DNS rebinding: a browser tab that rebinds a public hostname to `127.0.0.1` would otherwise reach `:4318` from a sandboxed origin. The check applies to all kernel routes; `exec` makes it a hard prerequisite. |
 | Kernel API token on every `/api/*` route ([shell/components.md § Authentication](../../implementation/shell/components.md#authentication)) | Cross-origin and other-process callers: creating, running, enabling or disabling a schedule requires `Authorization: Bearer <token>`, including body-less `POST`s that a browser sends without a preflight. |
@@ -135,7 +134,8 @@ Required coverage when introducing the kind (none of these exist today):
 | Runner does NOT leak `TELEGRAM_BOT_TOKEN` when `env_keys: ["UBER_VAULT_DIR"]` | same — the env-leak invariant |
 | `POST /api/schedules` with `target_kind=exec` rejects when `exec_enabled=false` | `gctrl-scheduler/tests/http_routes.rs` |
 | `POST /api/schedules` with `target_kind=exec` rejects relative `argv[0]` | same |
-| `POST /api/schedules` with `target_kind=exec` rejects `argv[0]` outside `exec_allowed_programs` | same |
+| `POST /api/schedules` with `target_kind=exec` rejects a `command` that starts with no `exec_allowed_commands` entry, including inline code through an allowlisted interpreter | same |
+| A bare interpreter entry never matches and is dropped at daemon start | `gctrl-core/src/config.rs`, `gctrl-cli/src/commands/serve.rs` |
 | `POST /api/schedules/{id}/run` branches on `target_kind` (exec rows do NOT call `reqwest`) | same |
 | Schema migration adds the new columns nullable | `gctrl-storage` migration test |
 | `Schedule` round-trips through `serde` for both kinds | `gctrl-core/src/schedule.rs` unit test |

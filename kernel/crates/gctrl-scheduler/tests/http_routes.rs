@@ -1,7 +1,6 @@
 //! Integration tests for the scheduler HTTP routes — exercises the full
 //! axum Router with an in-memory SqliteStore.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -721,11 +720,11 @@ async fn patch_disable_then_enable_recomputes_next() {
 #[tokio::test]
 async fn patch_exec_row_validates_against_allowlist() {
     // PATCH on an exec row that ALSO patches command MUST re-run the
-    // exec_allowed_programs check against the new value, not just leave
+    // exec_allowed_commands check against the new value, not just leave
     // it unchecked because target_kind didn't change.
     let cfg = SchedulerConfig {
         exec_enabled: true,
-        exec_allowed_programs: vec![PathBuf::from("/usr/bin/safe")],
+        exec_allowed_commands: vec![vec!["/usr/bin/safe".to_string()]],
         ..SchedulerConfig::default()
     };
     let app = router_with_cfg(cfg);
@@ -815,4 +814,87 @@ async fn disable_clears_due_status() {
         .unwrap();
     let json = body_json(resp).await;
     assert_eq!(json["enabled"], false);
+}
+
+async fn post_exec(app: &axum::Router, name: &str, command: serde_json::Value) -> StatusCode {
+    let create = serde_json::json!({
+        "name": name,
+        "cron": "0 */2 * * *",
+        "target_kind": "exec",
+        "command": command,
+        "cwd": "/tmp",
+    });
+    app.clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/schedules")
+                .header("content-type", "application/json")
+                .body(Body::from(create.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status()
+}
+
+#[tokio::test]
+async fn create_exec_row_matches_whole_argv_prefix() {
+    // The allowlist names the interpreter plus its script. Inline code
+    // through the same interpreter MUST be refused.
+    let cfg = SchedulerConfig {
+        exec_enabled: true,
+        exec_allowed_commands: vec![vec![
+            "/usr/local/bin/node".to_string(),
+            "/opt/jobs/brief.mjs".to_string(),
+        ]],
+        ..SchedulerConfig::default()
+    };
+    let app = router_with_cfg(cfg);
+    assert_eq!(
+        post_exec(
+            &app,
+            "brief",
+            serde_json::json!(["/usr/local/bin/node", "/opt/jobs/brief.mjs", "--day"])
+        )
+        .await,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        post_exec(
+            &app,
+            "inline",
+            serde_json::json!(["/usr/local/bin/node", "-e", "1"])
+        )
+        .await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        post_exec(
+            &app,
+            "other-script",
+            serde_json::json!(["/usr/local/bin/node", "/tmp/x.mjs"])
+        )
+        .await,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn create_exec_row_refused_when_allowlist_has_only_bare_interpreter() {
+    let cfg = SchedulerConfig {
+        exec_enabled: true,
+        exec_allowed_commands: vec![vec!["/usr/local/bin/node".to_string()]],
+        ..SchedulerConfig::default()
+    };
+    let app = router_with_cfg(cfg);
+    assert_eq!(
+        post_exec(
+            &app,
+            "inline",
+            serde_json::json!(["/usr/local/bin/node", "-e", "1"])
+        )
+        .await,
+        StatusCode::BAD_REQUEST
+    );
 }

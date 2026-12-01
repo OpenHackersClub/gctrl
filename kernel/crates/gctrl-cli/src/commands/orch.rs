@@ -18,8 +18,8 @@ pub async fn run(
     env_passthrough: Vec<String>,
     dry_run: bool,
 ) -> Result<()> {
-    // Flag wins; otherwise take the LaunchAgent-friendly env form. Same shape
-    // as GCTRL_SCHEDULER_EXEC_ALLOWED_PROGRAMS.
+    // Flag wins; otherwise take the LaunchAgent-friendly env form, a
+    // comma-separated list of variable names.
     let env_passthrough = if env_passthrough.is_empty() {
         std::env::var("GCTRL_ORCH_ENV_PASSTHROUGH")
             .map(|s| {

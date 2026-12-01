@@ -121,7 +121,7 @@ pub fn create_router_full(
 
 /// Same as `create_router_full` but lets the caller pass an explicit
 /// `SchedulerConfig`. The scheduler HTTP routes need it to enforce
-/// `exec_enabled` and `exec_allowed_programs` gates at create-time.
+/// `exec_enabled` and `exec_allowed_commands` gates at create-time.
 pub fn create_router_full_with_scheduler(
     store: Arc<DuckDbStore>,
     sqlite: Arc<SqliteStore>,
