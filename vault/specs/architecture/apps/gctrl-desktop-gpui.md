@@ -93,8 +93,8 @@ Every route the board SPA serves on the desktop has a native view, except the de
 | --- | --- |
 | Status item | Menu-bar item with the prevent-sleep menu: Keep Mac awake, Awake for 1 hour, Awake for 4 hours, Open gctrl, Quit gctrl. It reads and sets `GET`/`POST /api/macos/power`. When the kernel reports `supported: false`, the app holds its own power assertion and the menu shows that it is in fallback mode. |
 | `gctrl://` scheme | The app registers the scheme in `Info.plist`. It accepts only the URL shapes in `apps/gctrl-desktop/src/main/url-handler.ts`; it forwards focus URLs to `POST /api/comm/focus` and opens inbox URLs at `/agents`. It drops every other URL. |
-| Login Item | Registers once per install through `SMAppService`. If the operator removes it in System Settings, the app does not register it again. |
-| Vault | If `GCTRL_BOARD_DIR` is unset and no vault choice is stored, the first launch shows a folder picker and stores the choice in `~/Library/Application Support/gctrl/vault-config.json`, the file the Electron build uses. |
+| Login Item | Registers once per install through `SMAppService`, only from an Applications folder. If the operator removes it in System Settings, the app does not register it again. |
+| Vault | When the app spawns the bundled kernel and neither `GCTRL_BOARD_DIR` nor a stored choice names a vault, it shows a folder picker and stores the choice in `~/Library/Application Support/gctrl-desktop/vault-config.json`, the file the Electron build uses. |
 | Updates | Checks a feed of signed `.zip` releases at launch and every 4 h, and installs a verified release from the same signer after the app quits; dev builds never check. |
 
 ## Runtime Modes

@@ -36,7 +36,7 @@ pub struct LastStart {
 fn state_dir(cx: &App) -> PathBuf {
     cx.try_global::<StateDir>()
         .map(|s| s.0.clone())
-        .unwrap_or_else(crate::app::data_dir)
+        .unwrap_or_else(crate::app::user_data_dir)
 }
 
 pub fn load_last_start(cx: &App) -> LastStart {

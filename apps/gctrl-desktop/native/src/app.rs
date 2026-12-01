@@ -2,7 +2,7 @@
 //! Sequence — the status item, menus and first window appear before the
 //! kernel is ready; views show "Kernel starting…" until their first answer.
 
-use crate::kernel::sidecar::{self, OsHost, Sidecar, SidecarConfig};
+use crate::kernel::sidecar::{self, Host as _, OsHost, Sidecar, SidecarConfig};
 use crate::kernel::{HttpKernel, Kernel, api::comm};
 use crate::platform::{login_item, status_item::StatusItem, updater, url_scheme, vault};
 use crate::shell::{Route, menus, windows};
@@ -22,9 +22,27 @@ struct Services {
 
 impl Global for Services {}
 
+/// The kernel's data directory (`--db <dir>/gctrl.duckdb`).
 pub fn data_dir() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_default();
     Path::new(&home).join("Library/Application Support/gctrl")
+}
+
+/// The app's own state: `vault-config.json`, the Login Item marker and the
+/// New agent choice. It is the Electron build's `userData` directory, so an
+/// upgrade keeps the operator's vault and Login Item without asking again.
+pub fn user_data_dir() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_default();
+    Path::new(&home).join("Library/Application Support/gctrl-desktop")
+}
+
+/// A bundle under `/Applications` or `~/Applications`: the only place the
+/// app registers itself as a Login Item, so a dev bundle never does.
+pub fn is_installed(app: &Path) -> bool {
+    let home = std::env::var("HOME").unwrap_or_default();
+    app.parent().is_some_and(|dir| {
+        dir == Path::new("/Applications") || dir == Path::new(&home).join("Applications")
+    })
 }
 
 fn log_dir() -> PathBuf {
@@ -74,9 +92,9 @@ fn handle_url(raw: &str, cx: &mut App) {
     }
 }
 
-/// Resolve the vault (asking once if needed), then supervise the bundled
-/// kernel. Runs only when the bundle carries a kernel, or in dev with
-/// `GCTRL_KERNEL_DEV_PATH`.
+/// Supervise the bundled kernel when no kernel answers `/health`. The vault
+/// is resolved only then, asking once if nothing is set or stored. Runs only
+/// when the bundle carries a kernel, or in dev with `GCTRL_KERNEL_DEV_PATH`.
 fn start_kernel(cx: &mut App, slot: Arc<Mutex<Option<Sidecar>>>) {
     let exe = std::env::current_exe().unwrap_or_default();
     let bin = sidecar::bundled_kernel(&exe).or_else(|| {
@@ -95,30 +113,39 @@ fn start_kernel(cx: &mut App, slot: Arc<Mutex<Option<Sidecar>>>) {
         );
         return;
     };
-    let data = data_dir();
-    let default_vault = data.join("vault");
-    let env = std::env::var("GCTRL_BOARD_DIR").ok();
-    let picker = match vault::resolve(env.as_deref(), &data) {
-        vault::Resolved::Dir(d) => {
-            launch(bin, data, d, slot);
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let external = cx
+            .background_executor()
+            .spawn(async { OsHost::new(None).healthy(sidecar::KERNEL_PORT) })
+            .await;
+        if external {
+            log::info!("kernel on :{} answers /health; not spawning", sidecar::KERNEL_PORT);
             return;
         }
-        vault::Resolved::Ask => cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Use as gctrl vault".into()),
-        }),
-    };
-    cx.spawn(async move |_cx: &mut AsyncApp| {
-        let chosen = picker
-            .await
-            .ok()
-            .and_then(|r| r.ok())
-            .flatten()
-            .and_then(|mut v| v.pop());
-        let dir = vault::choose(&data, chosen, &default_vault);
-        launch(bin, data, dir, slot);
+        let user_data = user_data_dir();
+        let default_vault = user_data.join("vault");
+        let env = std::env::var("GCTRL_BOARD_DIR").ok();
+        let dir = match vault::resolve(env.as_deref(), &user_data) {
+            vault::Resolved::Dir(d) => d,
+            vault::Resolved::Ask => {
+                let picker = cx.update(|cx| {
+                    cx.prompt_for_paths(PathPromptOptions {
+                        files: false,
+                        directories: true,
+                        multiple: false,
+                        prompt: Some("Use as gctrl vault".into()),
+                    })
+                });
+                let chosen = picker
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .flatten()
+                    .and_then(|mut v| v.pop());
+                vault::choose(&user_data, chosen, &default_vault)
+            }
+        };
+        launch(bin, data_dir(), dir, slot);
     })
     .detach();
 }
@@ -231,10 +258,10 @@ pub fn run() {
 
         start_kernel(cx, sidecar_slot);
         if let Some(app_dir) = bundle() {
-            let data = data_dir();
+            let user_data = user_data_dir();
             let outcome = login_item::ensure_registered(&login_item::MacLoginItem {
-                packaged: app_dir.extension().is_some(),
-                data_dir: &data,
+                packaged: is_installed(&app_dir),
+                data_dir: &user_data,
             });
             log::info!("login item: {outcome:?}");
         }
@@ -264,6 +291,15 @@ mod tests {
 
     fn args(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn only_an_applications_folder_counts_as_installed() {
+        assert!(is_installed(Path::new("/Applications/gctrl.app")));
+        let home = std::env::var("HOME").unwrap();
+        assert!(is_installed(&Path::new(&home).join("Applications/gctrl.app")));
+        assert!(!is_installed(Path::new("/tmp/dist/gctrl.app")));
+        assert!(!is_installed(Path::new("/Applications/Sub/gctrl.app")));
     }
 
     #[test]

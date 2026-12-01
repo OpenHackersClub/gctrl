@@ -159,8 +159,10 @@ Text entry (issue title and body, comments, filters, Space names) uses the `gpui
 
 ### Login Item and vault
 
-1. On first launch the app registers itself with `SMAppService.mainApp` and writes a marker file to `~/Library/Application Support/gctrl/`. If the marker exists, the app must not register again.
-2. The vault choice is `GCTRL_BOARD_DIR` when set; otherwise the stored path in `~/Library/Application Support/gctrl/vault-config.json`; otherwise the result of a folder picker on first launch. The JSON shape matches `apps/gctrl-desktop/src/main/vault-config.ts`, so an Electron install upgrades without asking again.
+The app keeps its own state in `~/Library/Application Support/gctrl-desktop/`, the Electron build's `userData` directory, so an upgrade finds the operator's choices. The kernel's data stays in `~/Library/Application Support/gctrl/`.
+
+1. On first launch from `/Applications` or `~/Applications`, the app registers itself with `SMAppService.mainApp` and writes the marker file `login-item-registered` to its state directory. If the marker exists, the app must not register again. A bundle anywhere else, such as a build in `dist/`, never registers.
+2. The vault matters only when the app spawns the bundled kernel. It is `GCTRL_BOARD_DIR` when set; otherwise the stored path in `vault-config.json` in the state directory; otherwise the result of a folder picker, stored for the next launch. The JSON shape matches the Electron build's `vault-config.ts`, so an Electron install upgrades without asking again. When another kernel answers `/health`, no picker appears.
 
 ### Updates
 
