@@ -267,6 +267,14 @@ export class KernelTestClient {
     })
   }
 
+  /** Register `root` as a vault mount named `name`. */
+  async mountVault(name: string, root: string): Promise<void> {
+    await this.request("/api/vault/mounts", {
+      method: "POST",
+      body: JSON.stringify({ name, root_path: root, kind: "workspace" }),
+    })
+  }
+
   // ── Telemetry: OTel Trace Ingestion ──
 
   /**

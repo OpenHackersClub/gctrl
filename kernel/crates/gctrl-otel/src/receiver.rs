@@ -2413,6 +2413,8 @@ async fn board_acceptance_report(
 
 #[derive(Deserialize)]
 struct BoardImportBody {
+    /// Absolute directory inside the board directory or a registered vault
+    /// mount.
     path: String,
 }
 
@@ -2420,7 +2422,11 @@ async fn board_import_markdown(
     State(state): State<Arc<AppState>>,
     Json(body): Json<BoardImportBody>,
 ) -> impl IntoResponse {
-    let dir = std::path::Path::new(&body.path);
+    let dir = match confine_to_vault_dirs(&state, &body.path) {
+        Ok(d) => d,
+        Err(e) => return e.into_response(),
+    };
+    let dir = dir.as_path();
     if !dir.is_dir() {
         return (
             StatusCode::BAD_REQUEST,
@@ -2457,8 +2463,25 @@ async fn board_import_markdown(
     (StatusCode::OK, Json(result)).into_response()
 }
 
+/// Resolve `dir` for board import and export or RSS ingest. It must sit
+/// inside the board directory or a registered vault mount (see
+/// `vault_guard::confine_dir`); otherwise the caller gets 403.
+fn confine_to_vault_dirs(
+    state: &AppState,
+    dir: &str,
+) -> Result<std::path::PathBuf, (StatusCode, String)> {
+    let mounts = state
+        .sqlite
+        .list_vault_mounts()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let roots = crate::vault_guard::configured_roots(state.vault_root.as_deref(), &mounts);
+    crate::vault_guard::confine_dir(dir, &roots).map_err(|e| (StatusCode::FORBIDDEN, e))
+}
+
 #[derive(Deserialize)]
 struct BoardExportBody {
+    /// Absolute directory inside the board directory or a registered vault
+    /// mount; created when missing.
     path: String,
     #[serde(default)]
     project_id: Option<String>,
@@ -2483,8 +2506,11 @@ async fn board_export_markdown(
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     };
 
-    let dir = std::path::Path::new(&body.path);
-    match gctrl_storage::export_markdown_dir(dir, &issues, &projects) {
+    let dir = match confine_to_vault_dirs(&state, &body.path) {
+        Ok(d) => d,
+        Err(e) => return e.into_response(),
+    };
+    match gctrl_storage::export_markdown_dir(&dir, &issues, &projects) {
         Ok(written) => {
             let result = serde_json::json!({
                 "exported": written.len(),
@@ -4228,9 +4254,13 @@ fn require_registered_project_key(
     state: &Arc<AppState>,
     project_key: &str,
 ) -> Result<(), (StatusCode, String)> {
-    let mounts = state.sqlite.list_vault_mounts().map_err(|e| {
-        (StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
-    })?;
+    // The key names a directory under the vault root; a mount registered
+    // before names were validated could still hold `..`.
+    crate::vault_guard::check_mount_name(project_key).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    let mounts = state
+        .sqlite
+        .list_vault_mounts()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     if mounts.iter().any(|m| m.name == project_key) {
         Ok(())
     } else {
@@ -4965,6 +4995,11 @@ async fn vault_mounts_create(
     State(state): State<Arc<AppState>>,
     Json(body): Json<VaultMountCreateBody>,
 ) -> impl IntoResponse {
+    if let Err(e) = crate::vault_guard::check_mount_name(&body.name)
+        .and_then(|()| crate::vault_guard::check_root(&body.root_path).map(|_| ()))
+    {
+        return (StatusCode::BAD_REQUEST, e).into_response();
+    }
     let kind = body
         .kind
         .as_deref()
@@ -5012,7 +5047,8 @@ async fn vault_mounts_delete(
 struct VaultPageQuery {
     /// Mount name (looked up via `gctrl_vault_mounts.name`).
     mount: String,
-    /// Path relative to the mount's `root_path`. Must not escape the root.
+    /// `.md` path relative to the mount's `root_path`. No `..`, no hidden
+    /// components, and it must not resolve outside the root.
     path: String,
 }
 
@@ -5032,7 +5068,11 @@ async fn vault_page_get(
         Ok(None) => return (StatusCode::NOT_FOUND, format!("mount {} not found", q.mount)).into_response(),
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     };
-    let abs = match resolve_within(&mount.root_path, &q.path) {
+    let abs = match crate::vault_guard::resolve_page(
+        &mount.root_path,
+        &q.path,
+        crate::vault_guard::Access::Read,
+    ) {
         Ok(p) => p,
         Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
     };
@@ -5061,7 +5101,11 @@ async fn vault_page_put(
         Ok(None) => return (StatusCode::NOT_FOUND, format!("mount {} not found", body.mount)).into_response(),
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     };
-    let abs = match resolve_within(&mount.root_path, &body.path) {
+    let abs = match crate::vault_guard::resolve_page(
+        &mount.root_path,
+        &body.path,
+        crate::vault_guard::Access::Write,
+    ) {
         Ok(p) => p,
         Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
     };
@@ -5075,27 +5119,6 @@ async fn vault_page_put(
         .into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
-}
-
-/// Refuse paths that escape `root` via `..` or absolute components. The
-/// kernel exposes vault writes to apps; without this, an app could write
-/// anywhere on disk via `path: "../../../etc/passwd"`.
-fn resolve_within(root: &str, rel: &str) -> Result<std::path::PathBuf, String> {
-    use std::path::{Component, PathBuf};
-    let rel_path = PathBuf::from(rel);
-    if rel_path.is_absolute() {
-        return Err("path must be relative to mount root".into());
-    }
-    for c in rel_path.components() {
-        match c {
-            Component::ParentDir => return Err("path must not contain ..".into()),
-            Component::RootDir | Component::Prefix(_) => {
-                return Err("path must be relative to mount root".into())
-            }
-            _ => {}
-        }
-    }
-    Ok(PathBuf::from(root).join(rel_path))
 }
 
 // =============================================================================

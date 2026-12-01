@@ -253,6 +253,15 @@ pub fn export_markdown_dir(
             .map(|p| p.key.as_str())
             .unwrap_or("UNKNOWN");
 
+        // Issue ids come from imported frontmatter too; one that is not a
+        // plain file name would write outside `dir`.
+        if issue.id.is_empty() || issue.id.starts_with('.') || issue.id.contains(['/', '\\', '\0'])
+        {
+            return Err(GctlError::Storage(format!(
+                "issue id {:?} is not a valid file name",
+                issue.id
+            )));
+        }
         let md = issue_to_markdown(issue, project_key);
         let filename = format!("{}.md", issue.id);
         let path = dir.join(&filename);
@@ -503,5 +512,17 @@ The rate limiting middleware stores tokens in plaintext.
         assert_eq!(reimported.labels, vec!["test"]);
         assert_eq!(reimported.description.as_deref(), Some("Description here."));
         assert!(reimported.content_hash.is_some());
+
+        // An id that is not a plain file name is refused, and nothing is
+        // written outside the export directory.
+        for bad in ["../escape", "a/b", ".hidden", ""] {
+            let mut issue = issues[0].clone();
+            issue.id = bad.into();
+            assert!(
+                export_markdown_dir(dir.path(), &[issue], &projects).is_err(),
+                "{bad:?}"
+            );
+        }
+        assert!(!dir.path().parent().unwrap().join("escape.md").exists());
     }
 }
