@@ -137,7 +137,8 @@ Browser → Cloudflare Worker (gctrl-board)
 ### Local development
 
 ```sh
-# SPA dev server with hot reload (proxies /api/* to kernel on :4318)
+# SPA dev server with hot reload (proxies /api/* to kernel on :4318 and adds
+# the kernel API token on the server side; see web/dev-kernel-auth.ts)
 pnpm dev
 
 # Or use Wrangler for local Worker + D1 (closer to production)

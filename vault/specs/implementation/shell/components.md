@@ -213,7 +213,7 @@ const listIssues = (repo: string) =>
 
 ### HttpKernelClient
 
-Concrete adapter that calls the kernel HTTP API on `:4318`. Uses `@effect/platform` `HttpClient`.
+Concrete adapter that calls the kernel HTTP API on `:4318`. Uses `@effect/platform` `HttpClient`. When the base URL is a loopback URL, it resolves the [kernel API token](#authentication) once (`src/lib/kernel-token.ts`) and adds `Authorization: Bearer <token>` to every request through `HttpClient.mapRequest`. A `401` becomes a `KernelError` that names `GCTRL_API_TOKEN` and the token file.
 
 ```typescript
 import { HttpClient, HttpClientResponse, HttpBody, FetchHttpClient } from "@effect/platform"
@@ -250,6 +250,35 @@ const HttpKernelClientLive = (baseUrl = "http://localhost:4318") =>
 
 The HTTP API lives in the Rust kernel (`kernel/crates/gctrl-otel/src/receiver.rs`) as an axum router. It is served by `gctrl serve` on port 4318. The shell consumes this API — it does not host its own server.
 
+### Authentication
+
+Every request to the kernel carries a per-install bearer token. The daemon side is `kernel/crates/gctrl-cli/src/commands/api_auth.rs`; the client side is `gctrl_core::api_token` (Rust) and `shell/gctrl-shell/src/lib/kernel-token.ts` (TypeScript).
+
+| Item | Contract |
+|------|----------|
+| Token file | `<gctrl data dir>/api-token`: the directory that holds the default `gctrl.duckdb` (macOS `~/Library/Application Support/gctrl/`, Linux `~/.local/share/gctrl/`), whatever `--db` says. 64 lowercase hex characters (32 random bytes), mode `0600`. The kernel creates it at startup when it is missing (written to a temp file, then hard-linked into place, so a reader never sees a partial token) and never rewrites it. A token file readable by other users is narrowed to `0600`; a malformed one stops the kernel with an error. |
+| Override | `GCTRL_API_TOKEN`, when set and non-empty, replaces the file for the kernel and for every client. The kernel requires at least 32 printable ASCII characters and then leaves the file alone. |
+| Request header | `Authorization: Bearer <token>`. The scheme name is case-insensitive; the comparison is constant-time. |
+| Exempt routes | `GET /health`, OTLP ingest `POST /v1/*`, CORS preflight `OPTIONS`, and `GET /api/auth/proof`. |
+| Failure | A missing or wrong token returns `401`, body `{"error":"unauthorized"}`, header `WWW-Authenticate: Bearer`. |
+| Server proof | `GET /api/auth/proof?nonce=<16–64 hex characters>` needs no token and returns `{"proof":"<hex HMAC-SHA256(key = token as its ASCII string, message = nonce string)>"}` with `Cache-Control: no-store`. A malformed nonce returns `400`. A client that may be talking to a process it did not start computes the same HMAC and compares before it sends the token, so a process squatting on the port never receives it. |
+| CORS | Allowed origins are `http(s)://localhost`, `http(s)://127.0.0.1` and `http(s)://[::1]`, any port. Every other origin, including `null`, `file://` and `app://`, gets no `Access-Control-Allow-Origin`; its preflight gets `403`. |
+| Host | The Host allowlist (`localhost`, `127.0.0.1`, `[::1]`) runs before the token check, so a DNS-rebound hostname gets `403`. |
+
+Layer order on the kernel router, outermost first: preflight origin refusal, CORS, Host allowlist, token check, routes. A loopback page's `401` therefore carries CORS headers and is readable.
+
+Clients send the token only to loopback URLs, so a configurable base URL never ships it to another host:
+
+| Client | How it sends the token |
+|--------|------------------------|
+| `gctrl` shell | `HttpKernelClient` (above); `gctrl app bootstrap` adds it to the LLM relay call. |
+| Claude Code inbox hook (`shell/hooks/claude-code-inbox.sh`) | Reads `$GCTRL_API_TOKEN` or the file; passes the header to `curl` through a file descriptor so the token stays out of the process list. |
+| Board SPA dev server (`apps/gctrl-board/web/vite.config.ts`) | The `/api` proxy adds the header on the server side (`web/dev-kernel-auth.ts`); the browser never holds the token. Requests whose `Origin` host differs from the request `Host` get no token. |
+| Scheduler `http` jobs | Jobs whose target is the daemon's own port on a loopback host carry the token (`SchedulerConfig::kernel_self`); every other target gets none, and a row's own `Authorization` header is dropped on a self-targeted call. |
+| Orchestrator | The agent brief's acceptance-callback section tells the agent to send the header and where the token lives. |
+| `gctrld scheduler run`, `gctrl-net` kernel render mode | Read the token through `gctrl_core::api_token::client_api_token`. The CDP WebSocket carries the kernel token in `Authorization` and the session token in `?token=`. |
+| LLM relay clients (`:4319`) | Send the token as the OpenAI API key. See [llm-relay.md](../llm-relay.md#authentication). |
+
 ### Routes
 
 | Method | Path | Description |
@@ -280,7 +309,8 @@ The HTTP API lives in the Rust kernel (`kernel/crates/gctrl-otel/src/receiver.rs
 | GET | `/api/context/compact` | Compact context (query: kind, tag) |
 | GET | `/api/context/stats` | Context store statistics |
 | GET | `/api/query` | Execute named or raw SQL query |
-| GET | `/health` | Health check |
+| GET | `/api/auth/proof` | Server proof of token possession (query: nonce); no token required |
+| GET | `/health` | Health check; no token required |
 
 ---
 
@@ -288,7 +318,7 @@ The HTTP API lives in the Rust kernel (`kernel/crates/gctrl-otel/src/receiver.rs
 
 - **No `.js` in imports.** Use extensionless imports (`from "../services/KernelClient"`, not `from "../services/KernelClient.js"`). The shell uses `moduleResolution: "bundler"` which resolves `.ts` files without extensions.
 - **Single service port.** All commands use `KernelClient` — no separate service ports for external APIs.
-- **No secrets in the shell.** The shell MUST NOT read environment variables for API tokens (e.g., `GITHUB_TOKEN`). Secrets are managed by the kernel.
+- **No secrets in the shell.** The shell MUST NOT read environment variables for API tokens (e.g., `GITHUB_TOKEN`). Secrets are managed by the kernel. The one credential the shell reads is its own kernel API token (`GCTRL_API_TOKEN` or the token file), which authenticates it to the kernel.
 - **Prefer `@effect/platform` HttpClient over raw `fetch()`.** HTTP adapters MUST use `HttpClient`, `HttpClientResponse`, and `HttpBody` from `@effect/platform` instead of the global `fetch()` API. This keeps HTTP in the Effect ecosystem (typed errors, scoped resources, layer-based DI). Use `FetchHttpClient.layer` at the entry point to provide the concrete implementation. Map `RequestError` → `KernelUnavailableError`, `ResponseError` → `KernelError`, `ParseError` → `KernelError`.
 
 ## Testing

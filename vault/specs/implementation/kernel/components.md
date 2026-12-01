@@ -74,6 +74,8 @@ Pure types, errors, and business rules. No I/O dependencies.
 
 Minimal Rust binary. Its only job is to start the kernel daemon (`gctrl serve`). All user-facing CLI commands live in the Effect-TS shell — see [shell/components.md](../shell/components.md).
 
+`serve` wraps the HTTP router in the API token check, the loopback Host allowlist and the loopback-only CORS policy, and wraps the LLM relay on `:4319` in the same token and Host checks plus a refusal of non-loopback `Origin`s. It resolves the token from `GCTRL_API_TOKEN` or creates `<data dir>/api-token` at startup. Contract: [shell/components.md § Authentication](../shell/components.md#authentication).
+
 ### gctrl-otel (OTel Receiver + HTTP API)
 
 - `POST /v1/traces` — Accepts OTLP/HTTP JSON spans (protobuf planned)

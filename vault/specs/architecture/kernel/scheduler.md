@@ -81,6 +81,9 @@ exec_allowed_programs = [
 | `exec_allowed_programs: [PathBuf]` (default `[]`) | Arbitrary-binary execution. `argv[0]` MUST appear verbatim in this list, else create returns 400 and runner refuses to spawn. |
 | Absolute `argv[0]` requirement | `PATH` injection: with `cwd: /tmp/attacker`, a relative `argv[0]: "node"` would resolve via `PATH` and run a planted binary. Reject anything not starting with `/`. |
 | `Host` header allowlist on the kernel router (`localhost`, `127.0.0.1`, `[::1]`) | DNS rebinding: a browser tab that rebinds a public hostname to `127.0.0.1` would otherwise reach `:4318` from a sandboxed origin. The check applies to all kernel routes; `exec` makes it a hard prerequisite. |
+| Kernel API token on every `/api/*` route ([shell/components.md § Authentication](../../implementation/shell/components.md#authentication)) | Cross-origin and other-process callers: creating, running, enabling or disabling a schedule requires `Authorization: Bearer <token>`, including body-less `POST`s that a browser sends without a preflight. |
+
+`http` schedules that target the daemon's own port on a loopback host (the `_internal.scheduler_runs_gc` routine, app callbacks into `/api/*`) carry the kernel API token; the runner and `POST /api/schedules/{id}/run` attach it, and a row's own `Authorization` header is dropped on such a call. Every other target receives no token.
 
 The `exec` writeup in this section assumes those gates are in place. Operators running with `exec_enabled = false` see no behavioural change; existing `http` schedules keep working.
 
