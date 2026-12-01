@@ -10,6 +10,7 @@ use super::lanes::{
 };
 use crate::kernel;
 use crate::kernel::api::agents::{self, AgentRun, LiveStatus, MapHandoff, SessionMap};
+use crate::platform::external_url;
 use crate::ui::{self, hue, time};
 use chrono::{DateTime, Utc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -495,7 +496,7 @@ impl AgentsView {
                                 .cursor_pointer()
                                 .text_color(hue::violet())
                                 .hover(|s| s.text_color(hue::zinc(100)))
-                                .on_click(move |_, _, cx| cx.open_url(&url))
+                                .on_click(move |_, _, cx| external_url::open(&url, cx))
                                 .child(format!(
                                     "{} {}#{}",
                                     ref_kind_label(&r.kind),
@@ -522,16 +523,12 @@ impl AgentsView {
                 .gap_1()
                 .children(m.reports.iter().enumerate().map(|(i, r)| {
                     let state = report_state(r.done, r.unanswered);
-                    let label = match r
-                        .url
-                        .clone()
-                        .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
-                    {
+                    let label = match r.url.clone().filter(|u| external_url::allowed(u)) {
                         Some(url) => div()
                             .id(("pane-report", i))
                             .cursor_pointer()
                             .text_color(hue::sky())
-                            .on_click(move |_, _, cx| cx.open_url(&url))
+                            .on_click(move |_, _, cx| external_url::open(&url, cx))
                             .child(r.slug.clone())
                             .into_any_element(),
                         None => div()

@@ -3,6 +3,7 @@
 //! kernel crates.
 
 pub mod api;
+pub mod auth;
 pub mod client;
 pub mod fake;
 pub mod sidecar;

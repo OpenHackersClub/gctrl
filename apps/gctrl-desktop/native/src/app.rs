@@ -2,7 +2,8 @@
 //! Sequence — the status item, menus and first window appear before the
 //! kernel is ready; views show "Kernel starting…" until their first answer.
 
-use crate::kernel::sidecar::{self, Host as _, OsHost, Sidecar, SidecarConfig};
+use crate::kernel::auth::TokenSource;
+use crate::kernel::sidecar::{self, Probe, Sidecar, SidecarConfig};
 use crate::kernel::{HttpKernel, Kernel, api::comm};
 use crate::platform::{login_item, status_item::StatusItem, updater, url_scheme, vault};
 use crate::shell::{Route, menus, windows};
@@ -18,12 +19,13 @@ struct Services {
     /// Created after the first frame paints, off the launch path.
     status: Option<Entity<StatusItem>>,
     sidecar: Arc<Mutex<Option<Sidecar>>>,
-    staged_update: Arc<Mutex<Option<PathBuf>>>,
+    staged_update: Arc<Mutex<Option<updater::Staged>>>,
 }
 
 impl Global for Services {}
 
-/// The kernel's data directory (`--db <dir>/gctrl.duckdb`).
+/// The kernel's data directory (`--db <dir>/gctrl.duckdb`); it also holds
+/// the API token file.
 pub fn data_dir() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_default();
     Path::new(&home).join("Library/Application Support/gctrl")
@@ -92,9 +94,10 @@ fn handle_url(raw: &str, cx: &mut App) {
     }
 }
 
-/// Supervise the bundled kernel when no kernel answers `/health`. The vault
-/// is resolved only then, asking once if nothing is set or stored. Runs only
-/// when the bundle carries a kernel, or in dev with `GCTRL_KERNEL_DEV_PATH`.
+/// Supervise the bundled kernel unless a kernel on the port proves it holds
+/// the API token. The vault is resolved only then, asking once if nothing
+/// is set or stored. Runs only when the bundle carries a kernel, or in dev
+/// with `GCTRL_KERNEL_DEV_PATH`.
 fn start_kernel(cx: &mut App, slot: Arc<Mutex<Option<Sidecar>>>) {
     let exe = std::env::current_exe().unwrap_or_default();
     let bin = sidecar::bundled_kernel(&exe).or_else(|| {
@@ -114,16 +117,22 @@ fn start_kernel(cx: &mut App, slot: Arc<Mutex<Option<Sidecar>>>) {
         return;
     };
     cx.spawn(async move |cx: &mut AsyncApp| {
-        let external = cx
+        let port = sidecar::KERNEL_PORT;
+        let found = cx
             .background_executor()
-            .spawn(async { OsHost::new(None).healthy(sidecar::KERNEL_PORT) })
+            .spawn(async move { sidecar::probe(port, &TokenSource::from_env(&data_dir())) })
             .await;
-        if external {
-            log::info!(
-                "kernel on :{} answers /health; not spawning",
-                sidecar::KERNEL_PORT
-            );
-            return;
+        match found {
+            Probe::Kernel => {
+                log::info!("kernel on :{port} proved its token; not spawning");
+                return;
+            }
+            // The supervisor keeps probing and spawns once the port is free;
+            // requests fail with "not the gctrl kernel" until then.
+            Probe::Foreign(why) => log::error!(
+                "port {port} is held by a process that is not the gctrl kernel ({why}); not spawning"
+            ),
+            Probe::Absent => {}
         }
         let user_data = user_data_dir();
         let default_vault = user_data.join("vault");
@@ -160,30 +169,45 @@ fn launch(bin: PathBuf, data: PathBuf, vault_dir: PathBuf, slot: Arc<Mutex<Optio
         data_dir: data,
         vault_dir: Some(vault_dir),
     };
-    let host = Arc::new(OsHost::new(Some(log_dir().join("desktop-kernel.log"))));
+    let host = Arc::new(sidecar::OsHost::new(
+        TokenSource::from_env(&cfg.data_dir),
+        Some(log_dir().join("desktop-kernel.log")),
+    ));
     *slot.lock().unwrap() = Some(Sidecar::start(cfg, host));
 }
 
-fn start_updater(cx: &mut App, staged: Arc<Mutex<Option<PathBuf>>>) {
-    let Some(app) = bundle() else { return };
-    if !updater::should_check(true, std::env::var("GCTRL_UPDATES").ok().as_deref()) {
+fn update_cache_dir() -> Option<PathBuf> {
+    let home = std::env::var("HOME").ok().filter(|h| !h.is_empty())?;
+    Some(PathBuf::from(home).join("Library/Caches/gctrl"))
+}
+
+fn start_updater(cx: &mut App, staged: Arc<Mutex<Option<updater::Staged>>>) {
+    let env = std::env::var("GCTRL_UPDATES").ok();
+    let (Ok(exe), Some(cache)) = (std::env::current_exe(), update_cache_dir()) else {
         return;
-    }
+    };
     let current = env!("CARGO_PKG_VERSION").to_string();
-    let cache = std::env::var("HOME")
-        .map(|h| PathBuf::from(h).join("Library/Caches/gctrl"))
-        .unwrap_or_else(|_| std::env::temp_dir());
     cx.spawn(async move |cx: &mut AsyncApp| {
+        // `codesign` runs off the launch path.
+        let packaged = cx
+            .background_executor()
+            .spawn(async move { updater::packaged(&exe) })
+            .await;
+        if !updater::should_check(packaged.is_some(), env.as_deref()) {
+            log::info!("updates off: not a Developer ID signed bundle, or GCTRL_UPDATES=0");
+            return;
+        }
+        let Some(running) = packaged else { return };
         loop {
-            let (app2, cache2, current2) = (app.clone(), cache.clone(), current.clone());
+            let (running2, cache2, current2) = (running.clone(), cache.clone(), current.clone());
             let result = cx
                 .background_executor()
-                .spawn(async move { updater::check_and_stage(&current2, &app2, &cache2) })
+                .spawn(async move { updater::check_and_stage(&current2, &running2, &cache2) })
                 .await;
             match result {
-                Ok(Some((bundle, version))) => {
-                    log::info!("gctrl {version} staged; installs at quit");
-                    *staged.lock().unwrap() = Some(bundle);
+                Ok(Some(update)) => {
+                    log::info!("gctrl {} staged; installs at quit", update.version);
+                    *staged.lock().unwrap() = Some(update);
                 }
                 Ok(None) => {}
                 Err(e) => log::info!("update check: {e}"),
@@ -235,7 +259,7 @@ pub fn run() {
         gpui_kit::init(cx);
         ui::init(cx);
         menus::init(cx);
-        Kernel::install(Arc::new(HttpKernel::from_env()), cx);
+        Kernel::install(Arc::new(HttpKernel::from_env(&data_dir())), cx);
         #[cfg(feature = "bench")]
         crate::views::agents::bench::install(&args, cx);
 
@@ -294,11 +318,13 @@ pub fn run() {
             if let Some(s) = services.sidecar.lock().unwrap().as_ref() {
                 s.stop();
             }
+            // The staged bundle is checked again right before the move.
             if let (Some(staged), Some(installed)) =
                 (services.staged_update.lock().unwrap().take(), bundle())
-                && let Err(e) = updater::install_after_exit(&staged, &installed, false)
+                && let Err(e) =
+                    updater::install_at_quit(&staged, &installed, env!("CARGO_PKG_VERSION"))
             {
-                log::warn!("update install failed: {e}");
+                log::warn!("update not installed: {e}");
             }
             async {}
         })

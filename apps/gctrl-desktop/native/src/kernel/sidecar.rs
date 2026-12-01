@@ -1,14 +1,19 @@
 //! Kernel sidecar supervisor. Rules: gctrl-desktop-gpui.md invariant 4 and
 //! desktop-gpui.md § Launch Sequence.
 //!
-//! - A kernel that answers `GET /health` within 1 s is used as is; the
-//!   bundled kernel is not spawned.
-//! - Otherwise the bundled `Contents/Resources/kernel/gctrl-kernel` runs,
-//!   and an unexpected exit respawns it after 1, 2, 5, 15, then 60 s. A run
-//!   that lasted 60 s resets the schedule. Before each respawn the
-//!   supervisor probes again, so a kernel started meanwhile wins.
+//! - A process that answers on the port within 1 s must prove it holds the
+//!   API token ([`super::auth`]). A kernel that proves it is used as is; a
+//!   process that cannot is reported and nothing is spawned while it holds
+//!   the port.
+//! - When nothing answers, the bundled
+//!   `Contents/Resources/kernel/gctrl-kernel` runs, and an unexpected exit
+//!   respawns it after 1, 2, 5, 15, then 60 s. A run that lasted 60 s
+//!   resets the schedule. Before each respawn the supervisor probes again,
+//!   so a kernel started meanwhile wins.
 //! - Stop sends SIGTERM, then SIGKILL after 5 s.
 
+use super::auth::{self, Proof, TokenSource};
+use super::client::{HttpKernel, KernelClient as _, KernelError, Request};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -33,8 +38,13 @@ pub fn backoff(attempt: usize) -> Duration {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidecarState {
     Probing,
-    /// Another kernel answers `/health`; nothing was spawned.
+    /// Another kernel answers and proved it holds the token; nothing was
+    /// spawned.
     External,
+    /// A process that did not prove it holds the token holds the port;
+    /// nothing was spawned. The supervisor probes again on the backoff
+    /// schedule.
+    Foreign,
     Running,
     RestartQueued,
     Stopping,
@@ -127,6 +137,17 @@ impl StopSignal {
     }
 }
 
+/// What answers on the kernel port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Probe {
+    /// Nothing answers: the port is free.
+    Absent,
+    /// A kernel that proved it holds the API token.
+    Kernel,
+    /// Something answers but did not prove it holds the token.
+    Foreign(String),
+}
+
 pub trait Proc: Send {
     fn pid(&self) -> u32;
     /// Block until the process exits.
@@ -135,7 +156,7 @@ pub trait Proc: Send {
 
 /// What the supervisor needs from the OS; tests substitute it.
 pub trait Host: Send + Sync + 'static {
-    fn healthy(&self, port: u16) -> bool;
+    fn probe(&self, port: u16) -> Probe;
     fn spawn(&self, cfg: &SidecarConfig) -> std::io::Result<Box<dyn Proc>>;
     fn sleep(&self, d: Duration, stop: &StopSignal) -> bool {
         stop.sleep(d)
@@ -209,36 +230,56 @@ impl Sidecar {
                 return;
             }
             self.inner.set(SidecarState::Probing);
-            if self.host.healthy(cfg.port) {
-                log::info!("kernel on :{} answers /health; not spawning", cfg.port);
-                self.inner.set(SidecarState::External);
-                return;
-            }
-            match self.host.spawn(&cfg) {
-                Ok(mut proc) => {
-                    *self.inner.pid.lock().unwrap() = Some(proc.pid());
-                    self.inner.set(SidecarState::Running);
-                    let started = Instant::now();
-                    proc.wait();
-                    *self.inner.pid.lock().unwrap() = None;
+            match self.host.probe(cfg.port) {
+                Probe::Kernel => {
+                    log::info!("kernel on :{} proved its token; not spawning", cfg.port);
+                    self.inner.set(SidecarState::External);
+                    return;
+                }
+                Probe::Foreign(why) => {
+                    log::error!(
+                        "port {} is held by a process that is not the gctrl kernel ({why}); not spawning",
+                        cfg.port
+                    );
+                    self.inner.set(SidecarState::Foreign);
+                }
+                Probe::Absent => {
+                    self.run_once(&cfg, &mut attempt);
                     if self.inner.stop.is_set() {
                         self.inner.set(SidecarState::Stopped);
                         return;
                     }
-                    if started.elapsed() >= STABLE_RUN {
-                        attempt = 0;
-                    }
-                    log::warn!("kernel sidecar exited unexpectedly");
+                    self.inner.set(SidecarState::RestartQueued);
                 }
-                Err(e) => log::error!("kernel sidecar spawn failed: {e}"),
             }
-            self.inner.set(SidecarState::RestartQueued);
             let delay = backoff(attempt);
             attempt += 1;
             if !self.host.sleep(delay, &self.inner.stop) {
                 self.inner.set(SidecarState::Stopped);
                 return;
             }
+        }
+    }
+
+    /// Spawn the kernel and wait for it to exit. A run that lasted
+    /// [`STABLE_RUN`] resets the backoff schedule.
+    fn run_once(&self, cfg: &SidecarConfig, attempt: &mut usize) {
+        match self.host.spawn(cfg) {
+            Ok(mut proc) => {
+                *self.inner.pid.lock().unwrap() = Some(proc.pid());
+                self.inner.set(SidecarState::Running);
+                let started = Instant::now();
+                proc.wait();
+                *self.inner.pid.lock().unwrap() = None;
+                if self.inner.stop.is_set() {
+                    return;
+                }
+                if started.elapsed() >= STABLE_RUN {
+                    *attempt = 0;
+                }
+                log::warn!("kernel sidecar exited unexpectedly");
+            }
+            Err(e) => log::error!("kernel sidecar spawn failed: {e}"),
         }
     }
 
@@ -264,20 +305,15 @@ impl Sidecar {
     }
 }
 
-/// The real OS: `/health` over HTTP, `std::process` children.
+/// The real OS: the probe over HTTP, `std::process` children.
 pub struct OsHost {
-    agent: ureq::Agent,
+    tokens: TokenSource,
     log_file: Option<PathBuf>,
 }
 
 impl OsHost {
-    pub fn new(log_file: Option<PathBuf>) -> Self {
-        let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(PROBE_TIMEOUT))
-            .http_status_as_error(false)
-            .build()
-            .into();
-        Self { agent, log_file }
+    pub fn new(tokens: TokenSource, log_file: Option<PathBuf>) -> Self {
+        Self { tokens, log_file }
     }
 }
 
@@ -293,24 +329,26 @@ impl Proc for OsProc {
     }
 }
 
-/// `GET /health` answered `{"status":"ok"}` within the probe timeout.
-pub fn probe(agent: &ureq::Agent, port: u16) -> bool {
-    let Ok(mut resp) = agent.get(&format!("http://127.0.0.1:{port}/health")).call() else {
-        return false;
-    };
-    if resp.status().as_u16() != 200 {
-        return false;
+/// What answers on `127.0.0.1:port`: nothing, a kernel that proves it
+/// holds the token, or anything else. Any HTTP answer to `GET /health`
+/// means the port is taken; only a valid proof makes it the kernel. No
+/// request carries the token.
+pub fn probe(port: u16, tokens: &TokenSource) -> Probe {
+    let k = HttpKernel::new(format!("http://127.0.0.1:{port}"), tokens.clone());
+    let health = Request::get("/health").anonymous().timeout(PROBE_TIMEOUT);
+    if let Err(KernelError::Unreachable(_)) = k.send(health) {
+        return Probe::Absent;
     }
-    resp.body_mut()
-        .read_json::<serde_json::Value>()
-        .ok()
-        .and_then(|v| v.get("status").and_then(|s| s.as_str()).map(|s| s == "ok"))
-        .unwrap_or(false)
+    match auth::prove(&k, tokens, PROBE_TIMEOUT) {
+        Proof::Verified(_) => Probe::Kernel,
+        Proof::Unreachable(_) => Probe::Absent,
+        Proof::Refused(why) => Probe::Foreign(why),
+    }
 }
 
 impl Host for OsHost {
-    fn healthy(&self, port: u16) -> bool {
-        probe(&self.agent, port)
+    fn probe(&self, port: u16) -> Probe {
+        probe(port, &self.tokens)
     }
 
     fn spawn(&self, cfg: &SidecarConfig) -> std::io::Result<Box<dyn Proc>> {
@@ -349,6 +387,7 @@ impl Host for OsHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::StubServer;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
@@ -413,7 +452,8 @@ mod tests {
     }
 
     struct FakeHost {
-        healthy_after: usize,
+        /// What probe number `n` (0-based) finds.
+        answers: Box<dyn Fn(usize) -> Probe + Send + Sync>,
         probes: AtomicUsize,
         spawns: AtomicUsize,
         sleeps: Mutex<Vec<u64>>,
@@ -421,8 +461,8 @@ mod tests {
     }
 
     impl Host for FakeHost {
-        fn healthy(&self, _port: u16) -> bool {
-            self.probes.fetch_add(1, Ordering::SeqCst) >= self.healthy_after
+        fn probe(&self, _port: u16) -> Probe {
+            (self.answers)(self.probes.fetch_add(1, Ordering::SeqCst))
         }
         fn spawn(&self, _cfg: &SidecarConfig) -> std::io::Result<Box<dyn Proc>> {
             self.spawns.fetch_add(1, Ordering::SeqCst);
@@ -445,9 +485,12 @@ mod tests {
         }
     }
 
-    fn host(healthy_after: usize, max_sleeps: usize) -> Arc<FakeHost> {
+    fn host(
+        max_sleeps: usize,
+        answers: impl Fn(usize) -> Probe + Send + Sync + 'static,
+    ) -> Arc<FakeHost> {
         Arc::new(FakeHost {
-            healthy_after,
+            answers: Box::new(answers),
             probes: AtomicUsize::new(0),
             spawns: AtomicUsize::new(0),
             sleeps: Mutex::new(Vec::new()),
@@ -455,9 +498,13 @@ mod tests {
         })
     }
 
+    fn foreign() -> Probe {
+        Probe::Foreign("/api/auth/proof answered HTTP 404".into())
+    }
+
     #[test]
-    fn a_healthy_kernel_is_used_and_nothing_spawns() {
-        let h = host(0, 10);
+    fn a_proven_kernel_is_used_and_nothing_spawns() {
+        let h = host(10, |_| Probe::Kernel);
         let s = Sidecar::start(cfg(), h.clone());
         let end = s.wait_for(Duration::from_secs(2), |s| s == SidecarState::External);
         assert_eq!(end, SidecarState::External);
@@ -466,7 +513,7 @@ mod tests {
 
     #[test]
     fn an_exiting_kernel_respawns_on_the_backoff_schedule() {
-        let h = host(usize::MAX, 6);
+        let h = host(6, |_| Probe::Absent);
         let s = Sidecar::start(cfg(), h.clone());
         let end = s.wait_for(Duration::from_secs(2), |s| s == SidecarState::Stopped);
         assert_eq!(end, SidecarState::Stopped);
@@ -476,11 +523,121 @@ mod tests {
 
     #[test]
     fn a_kernel_started_meanwhile_wins_over_a_respawn() {
-        // Not healthy at launch, healthy at the second probe.
-        let h = host(1, 10);
+        // Free at launch, a proven kernel at the second probe.
+        let h = host(10, |n| if n == 0 { Probe::Absent } else { Probe::Kernel });
         let s = Sidecar::start(cfg(), h.clone());
         let end = s.wait_for(Duration::from_secs(2), |s| s == SidecarState::External);
         assert_eq!(end, SidecarState::External);
         assert_eq!(h.spawns.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_process_that_cannot_prove_itself_holds_the_port_and_nothing_spawns() {
+        let h = host(3, |_| foreign());
+        let s = Sidecar::start(cfg(), h.clone());
+        let end = s.wait_for(Duration::from_secs(2), |s| s == SidecarState::Stopped);
+        assert_eq!(end, SidecarState::Stopped);
+        assert_eq!(h.probes.load(Ordering::SeqCst), 3);
+        assert_eq!(*h.sleeps.lock().unwrap(), [1, 2, 5]);
+        assert_eq!(h.spawns.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn the_foreign_state_holds_while_the_supervisor_waits() {
+        let h = Arc::new(FakeHost {
+            answers: Box::new(|_| foreign()),
+            probes: AtomicUsize::new(0),
+            spawns: AtomicUsize::new(0),
+            sleeps: Mutex::new(Vec::new()),
+            max_sleeps: usize::MAX,
+        });
+        // A real sleep: the state stays `Foreign` until stop.
+        struct Waits(Arc<FakeHost>);
+        impl Host for Waits {
+            fn probe(&self, port: u16) -> Probe {
+                self.0.probe(port)
+            }
+            fn spawn(&self, cfg: &SidecarConfig) -> std::io::Result<Box<dyn Proc>> {
+                self.0.spawn(cfg)
+            }
+            fn signal(&self, _pid: u32, _sig: i32) {}
+        }
+        let s = Sidecar::start(cfg(), Arc::new(Waits(h.clone())));
+        let state = s.wait_for(Duration::from_secs(2), |s| s == SidecarState::Foreign);
+        assert_eq!(state, SidecarState::Foreign);
+        s.stop();
+        let end = s.wait_for(Duration::from_secs(2), |s| s == SidecarState::Stopped);
+        assert_eq!(end, SidecarState::Stopped);
+        assert_eq!(h.spawns.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn the_kernel_spawns_once_a_foreign_process_frees_the_port() {
+        let h = host(2, |n| if n == 0 { foreign() } else { Probe::Absent });
+        let s = Sidecar::start(cfg(), h.clone());
+        let end = s.wait_for(Duration::from_secs(2), |s| s == SidecarState::Stopped);
+        assert_eq!(end, SidecarState::Stopped);
+        assert_eq!(h.spawns.load(Ordering::SeqCst), 1);
+    }
+
+    // ── The OS probe over HTTP ──
+
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    fn tokens() -> TokenSource {
+        TokenSource::new(Some(TOKEN.into()), "/nonexistent/api-token".into())
+    }
+
+    /// A stub on the port: `/health` answers ok; the proof route answers
+    /// with the proof for `proves`, or 404 when `None`.
+    fn stub(proves: Option<&'static str>) -> StubServer {
+        StubServer::start(move |req| match (req.path.as_str(), proves) {
+            ("/health", _) => (200, r#"{"status":"ok"}"#.into()),
+            (p, Some(token)) if p.starts_with("/api/auth/proof?nonce=") => {
+                let nonce = &p["/api/auth/proof?nonce=".len()..];
+                (
+                    200,
+                    format!(r#"{{"proof":"{}"}}"#, auth::proof(token, nonce)),
+                )
+            }
+            _ => (404, r#"{"error":"not found"}"#.into()),
+        })
+    }
+
+    #[test]
+    fn os_probe_proof_ok_is_the_kernel() {
+        let server = stub(Some(TOKEN));
+        assert_eq!(probe(server.port, &tokens()), Probe::Kernel);
+        assert!(server.seen().iter().all(|r| r.authorization.is_none()));
+    }
+
+    #[test]
+    fn os_probe_proof_wrong_is_foreign() {
+        let server = stub(Some("another-token"));
+        assert_eq!(
+            probe(server.port, &tokens()),
+            Probe::Foreign("its proof does not match the API token".into())
+        );
+        assert!(server.seen().iter().all(|r| r.authorization.is_none()));
+    }
+
+    #[test]
+    fn os_probe_proof_missing_is_foreign() {
+        let server = stub(None);
+        assert_eq!(
+            probe(server.port, &tokens()),
+            Probe::Foreign("/api/auth/proof answered HTTP 404".into())
+        );
+        assert!(server.seen().iter().all(|r| r.authorization.is_none()));
+    }
+
+    #[test]
+    fn os_probe_of_a_free_port_is_absent() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        assert_eq!(probe(port, &tokens()), Probe::Absent);
     }
 }

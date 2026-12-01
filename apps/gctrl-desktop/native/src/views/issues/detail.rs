@@ -5,6 +5,7 @@
 use super::style::{Priority, actor_prefix, local_date, local_date_time, status_color, thousands};
 use crate::kernel::api::board::{self, Comment, Issue, IssueEvent, NewComment};
 use crate::kernel::{self, KernelError};
+use crate::platform::external_url;
 use crate::shell::toast;
 use crate::ui::{hue, pill};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -217,7 +218,7 @@ impl IssueDetail {
                     .text_color(hue::emerald().opacity(0.8))
                     .hover(|s| s.text_color(hue::emerald()))
                     .child(format!("#{n} ↗"))
-                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+                    .on_click(cx.listener(move |_, _, _, cx| external_url::open(&url, cx)))
                     .into_any_element(),
                 None => div()
                     .text_color(hue::zinc(400))

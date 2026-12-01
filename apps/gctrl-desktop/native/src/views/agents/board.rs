@@ -7,6 +7,7 @@ use super::lanes::{
 };
 use super::{AgentsView, BoardStatus, VIRTUAL_LANE_RUNS};
 use crate::kernel::api::agents::{AgentRun, Harness};
+use crate::platform::external_url;
 use crate::ui::{self, hue, time};
 use chrono::{DateTime, Utc};
 use gpui_kit::base::TestSupportExt as _;
@@ -510,7 +511,7 @@ impl AgentsView {
                     })
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
-                        cx.open_url(&url)
+                        external_url::open(&url, cx)
                     })
                     .child(label)
                     .test_support()
@@ -754,7 +755,7 @@ impl AgentsView {
                         .hover(|s| s.bg(hue::violet().opacity(0.2)))
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
-                            cx.open_url(&url)
+                            external_url::open(&url, cx)
                         })
                         .child(format!("#{}", pr.number))
                         .test_support(),
