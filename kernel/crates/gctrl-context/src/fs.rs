@@ -40,9 +40,12 @@ impl ContentStore {
         self.base_dir.join(kind.dir_name())
     }
 
-    /// Full filesystem path for an entry.
-    fn entry_path(&self, kind: &ContextKind, rel_path: &str) -> PathBuf {
-        self.kind_dir(kind).join(rel_path)
+    /// Full filesystem path for an entry. `rel_path` must stay inside the
+    /// kind's directory: absolute paths and `..` components are refused.
+    fn entry_path(&self, kind: &ContextKind, rel_path: &str) -> Result<PathBuf, ContextError> {
+        let rel = gctrl_core::path_guard::relative_path(rel_path)
+            .map_err(|e| ContextError::InvalidPath(format!("{rel_path:?}: {e}")))?;
+        Ok(self.kind_dir(kind).join(rel))
     }
 
     /// Save content to the filesystem with YAML frontmatter.
@@ -51,7 +54,7 @@ impl ContentStore {
         entry: &ContextEntry,
         content: &str,
     ) -> Result<(), ContextError> {
-        let file_path = self.entry_path(&entry.kind, &entry.path);
+        let file_path = self.entry_path(&entry.kind, &entry.path)?;
 
         if let Some(parent) = file_path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -81,7 +84,7 @@ impl ContentStore {
         kind: &ContextKind,
         rel_path: &str,
     ) -> Result<String, ContextError> {
-        let file_path = self.entry_path(kind, rel_path);
+        let file_path = self.entry_path(kind, rel_path)?;
         let raw = std::fs::read_to_string(&file_path)?;
         Ok(strip_frontmatter(&raw).to_string())
     }
@@ -92,7 +95,7 @@ impl ContentStore {
         kind: &ContextKind,
         rel_path: &str,
     ) -> Result<String, ContextError> {
-        let file_path = self.entry_path(kind, rel_path);
+        let file_path = self.entry_path(kind, rel_path)?;
         Ok(std::fs::read_to_string(&file_path)?)
     }
 
@@ -102,7 +105,7 @@ impl ContentStore {
         kind: &ContextKind,
         rel_path: &str,
     ) -> Result<(), ContextError> {
-        let file_path = self.entry_path(kind, rel_path);
+        let file_path = self.entry_path(kind, rel_path)?;
         if file_path.exists() {
             std::fs::remove_file(&file_path)?;
         }
@@ -111,7 +114,7 @@ impl ContentStore {
 
     /// Check if content exists on the filesystem.
     pub fn exists(&self, kind: &ContextKind, rel_path: &str) -> bool {
-        self.entry_path(kind, rel_path).exists()
+        self.entry_path(kind, rel_path).is_ok_and(|p| p.exists())
     }
 }
 
@@ -201,6 +204,26 @@ mod tests {
 
         let content = store.read_content(&ContextKind::Document, "deep/nested/path/doc.md").unwrap();
         assert_eq!(content, "Deep content");
+    }
+
+    #[test]
+    fn test_paths_outside_the_kind_dir_are_refused() {
+        let tmp = TempDir::new().unwrap();
+        let store = ContentStore::new(tmp.path().join("context"));
+        for bad in ["../../escape.md", "a/../../b.md", "/etc/passwd", ""] {
+            let entry = make_entry(bad, ContextKind::Document);
+            assert!(
+                matches!(
+                    store.save_content(&entry, "x"),
+                    Err(ContextError::InvalidPath(_))
+                ),
+                "{bad:?}"
+            );
+            assert!(store.read_raw(&ContextKind::Document, bad).is_err());
+            assert!(store.remove_content(&ContextKind::Document, bad).is_err());
+            assert!(!store.exists(&ContextKind::Document, bad));
+        }
+        assert!(!tmp.path().join("escape.md").exists());
     }
 
     #[test]
