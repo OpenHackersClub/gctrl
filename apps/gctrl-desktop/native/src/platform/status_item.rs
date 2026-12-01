@@ -188,7 +188,10 @@ impl StatusItem {
                     let Some(action) = TrayAction::from_id(&id) else {
                         continue;
                     };
-                    if this.update(cx, |s: &mut StatusItem, cx| s.handle(action, cx)).is_err() {
+                    if this
+                        .update(cx, |s: &mut StatusItem, cx| s.handle(action, cx))
+                        .is_err()
+                    {
                         break;
                     }
                 }
@@ -290,25 +293,29 @@ impl StatusItem {
     /// Reconcile with the kernel (external toggles, kernel restarts). Keeps a
     /// timed label set from this menu.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.pending = Some(kernel::run(cx, power::status, |s: &mut StatusItem, result, cx| {
-            match result {
-                Ok(status) if status.supported => {
-                    s.local.release();
-                    s.state.supported = true;
-                    s.state.awake = status.active;
+        self.pending = Some(kernel::run(
+            cx,
+            power::status,
+            |s: &mut StatusItem, result, cx| {
+                match result {
+                    Ok(status) if status.supported => {
+                        s.local.release();
+                        s.state.supported = true;
+                        s.state.awake = status.active;
+                    }
+                    _ => {
+                        s.state.supported = false;
+                        s.state.awake = s.local.is_held();
+                    }
                 }
-                _ => {
-                    s.state.supported = false;
-                    s.state.awake = s.local.is_held();
+                if !s.state.awake {
+                    s.state.timed_label = None;
+                    s.timer = None;
                 }
-            }
-            if !s.state.awake {
-                s.state.timed_label = None;
-                s.timer = None;
-            }
-            s.rebuild();
-            cx.notify();
-        }));
+                s.rebuild();
+                cx.notify();
+            },
+        ));
     }
 }
 
@@ -340,8 +347,14 @@ mod tests {
 
     #[test]
     fn reflects_the_awake_state_in_the_checkbox() {
-        assert_eq!(labels(&build(&state(false, true, None)))[0], "[ ] Keep Mac awake");
-        assert_eq!(labels(&build(&state(true, true, None)))[0], "[x] Keep Mac awake");
+        assert_eq!(
+            labels(&build(&state(false, true, None)))[0],
+            "[ ] Keep Mac awake"
+        );
+        assert_eq!(
+            labels(&build(&state(true, true, None)))[0],
+            "[x] Keep Mac awake"
+        );
     }
 
     #[test]
@@ -405,7 +418,10 @@ mod tests {
 
     #[test]
     fn describes_the_current_state() {
-        assert_eq!(tooltip(&state(true, true, None)), "gctrl — keeping your Mac awake");
+        assert_eq!(
+            tooltip(&state(true, true, None)),
+            "gctrl — keeping your Mac awake"
+        );
         assert_eq!(tooltip(&state(false, true, None)), "gctrl — Mac can sleep");
     }
 

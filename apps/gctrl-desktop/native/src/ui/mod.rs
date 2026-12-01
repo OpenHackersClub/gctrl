@@ -131,12 +131,7 @@ pub fn error_state(
         .flex()
         .flex_col()
         .gap_2()
-        .child(
-            div()
-                .text_sm()
-                .text_color(hue::rose())
-                .child(text.into()),
-        )
+        .child(div().text_sm().text_color(hue::rose()).child(text.into()))
         .child(
             div().child(
                 Button::new("retry")

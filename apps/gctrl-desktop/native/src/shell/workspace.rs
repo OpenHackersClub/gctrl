@@ -57,11 +57,31 @@ pub struct Workspace {
 
 const NAV: [(Page, &str, IconName, &str); 6] = [
     (Page::Board, "/", IconName::Kanban, "Board"),
-    (Page::Analytics, "/analytics", IconName::ChartColumn, "Analytics"),
+    (
+        Page::Analytics,
+        "/analytics",
+        IconName::ChartColumn,
+        "Analytics",
+    ),
     (Page::Agents, "/agents", IconName::Bot, "Agents"),
-    (Page::NewAgent, "/agents/new", IconName::SquarePen, "New agent"),
-    (Page::Schedule, "/schedule", IconName::CalendarClock, "Schedule"),
-    (Page::Settings, "/settings/macos-spaces", IconName::Settings, "Settings"),
+    (
+        Page::NewAgent,
+        "/agents/new",
+        IconName::SquarePen,
+        "New agent",
+    ),
+    (
+        Page::Schedule,
+        "/schedule",
+        IconName::CalendarClock,
+        "Schedule",
+    ),
+    (
+        Page::Settings,
+        "/settings/macos-spaces",
+        IconName::Settings,
+        "Settings",
+    ),
 ];
 
 impl Workspace {
@@ -178,7 +198,11 @@ impl Render for Workspace {
 }
 
 /// Open a window showing `route`.
-pub fn new_window_view(route: Route, window: &mut Window, cx: &mut App) -> gpui_kit::Entity<Workspace> {
+pub fn new_window_view(
+    route: Route,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui_kit::Entity<Workspace> {
     cx.new(|cx| Workspace::new(route, window, cx))
 }
 
@@ -194,9 +218,8 @@ mod tests {
     #[gpui_kit::test]
     fn sidebar_buttons_switch_the_route(cx: &mut TestAppContext) {
         testing::init(cx, Arc::new(FakeKernel::new()));
-        let (window, ws) = testing::open_view(cx, |window, cx| {
-            Workspace::new(Route::Agents, window, cx)
-        });
+        let (window, ws) =
+            testing::open_view(cx, |window, cx| Workspace::new(Route::Agents, window, cx));
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             ws.update(cx, |ws, cx| ws.go("/schedule", window, cx));
@@ -205,7 +228,10 @@ mod tests {
         cx.update(|cx| {
             assert_eq!(
                 ws.read(cx).route(),
-                &Route::Schedule { name: None, run_id: None }
+                &Route::Schedule {
+                    name: None,
+                    run_id: None
+                }
             );
         });
     }

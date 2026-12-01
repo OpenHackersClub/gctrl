@@ -2,8 +2,6 @@
 //! Contract). Fixtures live in `tests/fixtures/<area>/`; they are trimmed and
 //! anonymized recordings from a kernel built at the same commit.
 
-#[path = "contract/support.rs"]
-mod support;
 #[path = "contract/agents.rs"]
 mod agents;
 #[path = "contract/analytics.rs"]
@@ -16,3 +14,5 @@ mod macos;
 mod schedule;
 #[path = "contract/start.rs"]
 mod start;
+#[path = "contract/support.rs"]
+mod support;

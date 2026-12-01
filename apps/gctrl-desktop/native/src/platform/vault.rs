@@ -55,7 +55,8 @@ pub fn choose(data_dir: &Path, chosen: Option<PathBuf>, default_vault: &Path) ->
         Some(dir) => {
             let cfg = VaultConfig {
                 vault_path: dir.display().to_string(),
-                configured_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                configured_at: chrono::Utc::now()
+                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             };
             if let Err(e) = write(data_dir, &cfg) {
                 log::warn!("vault-config.json not written: {e}");
@@ -110,7 +111,10 @@ mod tests {
         assert_eq!(got, PathBuf::from("/picked"));
         assert_eq!(read(tmp.path()).unwrap().vault_path, "/picked");
         let tmp2 = tempfile::tempdir().unwrap();
-        assert_eq!(choose(tmp2.path(), None, Path::new("/default")), PathBuf::from("/default"));
+        assert_eq!(
+            choose(tmp2.path(), None, Path::new("/default")),
+            PathBuf::from("/default")
+        );
         assert_eq!(resolve(None, tmp2.path()), Resolved::Ask);
     }
 }

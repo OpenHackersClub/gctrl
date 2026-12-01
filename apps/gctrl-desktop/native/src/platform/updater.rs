@@ -35,7 +35,11 @@ pub fn should_check(packaged: bool, env: Option<&str>) -> bool {
 fn parts(v: &str) -> Option<(u64, u64, u64)> {
     let core = v.trim_start_matches('v').split(['-', '+']).next()?;
     let mut it = core.split('.').map(|p| p.parse::<u64>().ok());
-    Some((it.next()??, it.next().flatten().unwrap_or(0), it.next().flatten().unwrap_or(0)))
+    Some((
+        it.next()??,
+        it.next().flatten().unwrap_or(0),
+        it.next().flatten().unwrap_or(0),
+    ))
 }
 
 /// `candidate` is a higher `major.minor.patch` than `current`.
@@ -67,8 +71,8 @@ pub fn designated_requirement(app: &Path) -> Option<String> {
         .arg(app)
         .output()
         .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout).to_string()
-        + &String::from_utf8_lossy(&out.stderr);
+    let text =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     let req = text
         .lines()
         .find_map(|l| l.trim().strip_prefix("designated => "))?
@@ -125,8 +129,8 @@ pub fn check_and_stage(
         .timeout_global(Some(Duration::from_secs(600)))
         .build()
         .into();
-    let release: Release = serde_json::from_slice(&fetch(&agent, FEED_URL)?)
-        .map_err(|e| format!("feed: {e}"))?;
+    let release: Release =
+        serde_json::from_slice(&fetch(&agent, FEED_URL)?).map_err(|e| format!("feed: {e}"))?;
     if !is_newer(current, &release.version) {
         return Ok(None);
     }

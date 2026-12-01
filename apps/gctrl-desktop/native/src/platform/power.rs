@@ -2,7 +2,9 @@
 //! `supported: false` (desktop-gpui.md § Status item, rule 4).
 
 use objc2_core_foundation::CFString;
-use objc2_io_kit::{IOPMAssertionCreateWithName, IOPMAssertionID, IOPMAssertionRelease, kIOPMAssertionLevelOn};
+use objc2_io_kit::{
+    IOPMAssertionCreateWithName, IOPMAssertionID, IOPMAssertionRelease, kIOPMAssertionLevelOn,
+};
 
 /// `kIOPMAssertionTypeNoDisplaySleep`, the display assertion the kernel's
 /// `kind: "display"` takes.

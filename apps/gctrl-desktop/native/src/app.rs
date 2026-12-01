@@ -67,7 +67,9 @@ fn handle_url(raw: &str, cx: &mut App) {
                 })
                 .detach();
         }
-        Some(url_scheme::Dispatch::Open(path)) => windows::route_into_recent(Route::parse(path), cx),
+        Some(url_scheme::Dispatch::Open(path)) => {
+            windows::route_into_recent(Route::parse(path), cx)
+        }
         None => log::debug!("dropped gctrl:// URL not in the allowlist"),
     }
 }
@@ -79,11 +81,18 @@ fn start_kernel(cx: &mut App, slot: Arc<Mutex<Option<Sidecar>>>) {
     let exe = std::env::current_exe().unwrap_or_default();
     let bin = sidecar::bundled_kernel(&exe).or_else(|| {
         cfg!(debug_assertions)
-            .then(|| std::env::var("GCTRL_KERNEL_DEV_PATH").ok().map(PathBuf::from))
+            .then(|| {
+                std::env::var("GCTRL_KERNEL_DEV_PATH")
+                    .ok()
+                    .map(PathBuf::from)
+            })
             .flatten()
     });
     let Some(bin) = bin else {
-        log::info!("no bundled kernel; using the kernel on :{}", sidecar::KERNEL_PORT);
+        log::info!(
+            "no bundled kernel; using the kernel on :{}",
+            sidecar::KERNEL_PORT
+        );
         return;
     };
     let data = data_dir();
@@ -267,7 +276,10 @@ mod tests {
                 run_id: None
             }
         );
-        assert_eq!(initial_route(&args(&["gctrl", "--route", "//evil"])), Route::Agents);
+        assert_eq!(
+            initial_route(&args(&["gctrl", "--route", "//evil"])),
+            Route::Agents
+        );
         assert_eq!(
             initial_route(&args(&["gctrl", "--route", "/a?b=1"])),
             Route::Agents

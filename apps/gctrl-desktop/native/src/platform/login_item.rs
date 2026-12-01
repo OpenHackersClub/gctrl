@@ -113,7 +113,11 @@ mod tests {
         }
         fn register(&self) -> Result<(), String> {
             self.calls.borrow_mut().push("register");
-            if self.fail { Err("denied".into()) } else { Ok(()) }
+            if self.fail {
+                Err("denied".into())
+            } else {
+                Ok(())
+            }
         }
     }
 
@@ -126,7 +130,10 @@ mod tests {
 
     #[test]
     fn registers_once_on_first_packaged_launch() {
-        let f = Fake { packaged: true, ..Default::default() };
+        let f = Fake {
+            packaged: true,
+            ..Default::default()
+        };
         assert_eq!(ensure_registered(&f), Outcome::Registered);
         assert_eq!(*f.calls.borrow(), ["register", "marker"]);
         // Second launch: the marker exists, even if the operator removed the item.
@@ -136,14 +143,22 @@ mod tests {
 
     #[test]
     fn records_the_marker_when_already_enabled() {
-        let f = Fake { packaged: true, enabled: true, ..Default::default() };
+        let f = Fake {
+            packaged: true,
+            enabled: true,
+            ..Default::default()
+        };
         assert_eq!(ensure_registered(&f), Outcome::SkippedAlreadyRegistered);
         assert_eq!(*f.calls.borrow(), ["marker"]);
     }
 
     #[test]
     fn a_failed_registration_writes_no_marker() {
-        let f = Fake { packaged: true, fail: true, ..Default::default() };
+        let f = Fake {
+            packaged: true,
+            fail: true,
+            ..Default::default()
+        };
         assert_eq!(ensure_registered(&f), Outcome::Failed);
         assert!(!f.marker.get());
     }

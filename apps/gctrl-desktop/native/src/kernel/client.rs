@@ -265,7 +265,10 @@ impl KernelClient for HttpKernel {
     }
 
     fn stream(&self, path: &str, last_event_id: Option<&str>) -> KernelResult<StreamBody> {
-        let mut req = self.agent.get(&self.url(path)).header("accept", "text/event-stream");
+        let mut req = self
+            .agent
+            .get(&self.url(path))
+            .header("accept", "text/event-stream");
         if let Some(id) = last_event_id {
             req = req.header("last-event-id", id);
         }

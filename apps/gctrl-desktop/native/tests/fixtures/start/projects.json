@@ -1,0 +1,22 @@
+{
+  "projects": [
+    {
+      "key": "alpha",
+      "dir": "/Users/me/workspaces/alpha",
+      "updated_at": "2026-12-01T08:28:30.355Z",
+      "runs": 49,
+      "live": 2
+    },
+    {
+      "key": "beta",
+      "dir": "/Users/me/workspaces/beta",
+      "updated_at": "2026-12-01T08:28:24.586Z",
+      "runs": 14,
+      "live": 1
+    }
+  ],
+  "harnesses": [
+    "claude-code",
+    "codex"
+  ]
+}

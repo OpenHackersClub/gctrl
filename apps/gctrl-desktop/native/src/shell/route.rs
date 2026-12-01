@@ -238,12 +238,6 @@ impl Route {
     }
 }
 
-impl Default for Route {
-    fn default() -> Self {
-        Route::Agents
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

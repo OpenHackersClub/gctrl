@@ -6,8 +6,8 @@
 use super::route::Route;
 use super::workspace::{Workspace, new_window_view};
 use gpui_kit::{
-    ActivationPolicy, AnyWindowHandle, App, Bounds, Entity, Global, TitlebarOptions,
-    WindowBounds, WindowId, WindowOptions, point, px, size,
+    ActivationPolicy, AnyWindowHandle, App, Bounds, Entity, Global, TitlebarOptions, WindowBounds,
+    WindowId, WindowOptions, point, px, size,
 };
 
 /// Most recently focused first.
