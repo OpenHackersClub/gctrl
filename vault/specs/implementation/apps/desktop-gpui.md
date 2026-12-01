@@ -1,7 +1,7 @@
 # gctrl Desktop — GPUI Implementation
 
 > [!info] Status: Current desktop app
-> The GPUI app is the gctrl desktop app ([#258](https://github.com/OpenHackersClub/gctrl/issues/258)). Architecture: [gctrl-desktop-gpui.md](../../architecture/apps/gctrl-desktop-gpui.md). Decision: [adr-desktop-gpui.md](../../architecture/apps/adr-desktop-gpui.md). Slices: [ROADMAP § Desktop on GPUI](../../gctrl/ROADMAP.md#desktop-on-gpui--in-progress).
+> The GPUI app is the gctrl desktop app ([#258](https://github.com/OpenHackersClub/gctrl/issues/258)). Architecture: [gctrl-desktop-gpui.md](../../architecture/apps/gctrl-desktop-gpui.md). Decision: [adr-desktop-gpui.md](../../architecture/apps/adr-desktop-gpui.md). Slices: [ROADMAP § Desktop on GPUI](../../gctrl/ROADMAP.md#desktop-on-gpui--shipped).
 
 ## Project Layout
 
