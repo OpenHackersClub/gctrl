@@ -1,0 +1,42 @@
+{
+  "by_agent": [
+    {
+      "agent": "agent-alpha",
+      "cost": 0.0,
+      "sessions": 1
+    },
+    {
+      "agent": "agent-beta",
+      "cost": 0.0,
+      "sessions": 3
+    }
+  ],
+  "by_agent_project": [
+    {
+      "agent": "agent-alpha",
+      "cost": 0.0,
+      "project": "unassigned",
+      "sessions": 1
+    },
+    {
+      "agent": "agent-beta",
+      "cost": 0.0,
+      "project": "unassigned",
+      "sessions": 3
+    }
+  ],
+  "by_model": [
+    {
+      "calls": 17,
+      "cost": 0.0,
+      "model": "google/gemma-4-31b"
+    }
+  ],
+  "by_project": [
+    {
+      "cost": 0.0,
+      "project": "unassigned",
+      "sessions": 4
+    }
+  ]
+}

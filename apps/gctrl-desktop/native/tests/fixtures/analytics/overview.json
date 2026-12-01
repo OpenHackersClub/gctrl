@@ -1,0 +1,28 @@
+{
+  "by_agent": [
+    {
+      "agent_name": "agent-beta",
+      "session_count": 3,
+      "total_cost_usd": 0.0
+    },
+    {
+      "agent_name": "agent-alpha",
+      "session_count": 1,
+      "total_cost_usd": 0.0
+    }
+  ],
+  "by_model": [
+    {
+      "model": "google/gemma-4-31b",
+      "span_count": 17,
+      "total_cost_usd": 0.0,
+      "total_input_tokens": 226384,
+      "total_output_tokens": 4778
+    }
+  ],
+  "total_cost_usd": 0.0,
+  "total_input_tokens": 226384,
+  "total_output_tokens": 4778,
+  "total_sessions": 4,
+  "total_spans": 17
+}

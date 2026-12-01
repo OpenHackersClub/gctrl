@@ -1,0 +1,30 @@
+{
+  "count": 2,
+  "prompts": [
+    {
+      "content": "You are a helpful assistant.",
+      "created_at": "2026-08-29T16:56:52.265421Z",
+      "fingerprint": "abababababababababababababababababababababababababababababababab",
+      "id": "00000000-0000-4000-8000-000000000001",
+      "role": "system",
+      "session_id": "ses_example_b",
+      "span_id": "0000000000000001",
+      "tokens": null,
+      "trace_id": "00000000000000000000000000000001",
+      "turn_ordinal": 0
+    },
+    {
+      "content": "Summarize the build log.",
+      "created_at": "2026-08-29T16:56:52.288120Z",
+      "fingerprint": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "id": "00000000-0000-4000-8000-000000000002",
+      "role": "user",
+      "session_id": "ses_example_b",
+      "span_id": "0000000000000002",
+      "tokens": 17008,
+      "trace_id": "00000000000000000000000000000002",
+      "turn_ordinal": 1
+    }
+  ],
+  "session_id": "ses_example_b"
+}
