@@ -1,4 +1,5 @@
 pub mod browser_routes;
+mod cli_exec;
 pub mod comm_routes;
 pub mod recorder_routes;
 pub mod contributions;

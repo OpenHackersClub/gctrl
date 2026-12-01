@@ -2547,7 +2547,8 @@ fn augmented_path() -> std::ffi::OsString {
 
 /// Build a `Command` for a CLI driver binary, resolving it against the
 /// augmented `PATH` (see [`augmented_path`]) instead of relying on the
-/// inherited `PATH`.
+/// inherited `PATH`. The child's environment is cleared and refilled with
+/// the variables the tool reads (see `cli_exec::scrub_env`).
 ///
 /// The binary is resolved to an absolute path so the spawn succeeds regardless
 /// of how the kernel was launched; the augmented `PATH` is also set on the
@@ -2561,7 +2562,7 @@ fn cli_command(name: &str) -> tokio::process::Command {
         .map(std::path::PathBuf::into_os_string)
         .unwrap_or_else(|_| name.into());
     let mut cmd = tokio::process::Command::new(resolved);
-    cmd.env("PATH", path);
+    crate::cli_exec::scrub_env(&mut cmd, name, &path);
     cmd
 }
 
@@ -3186,26 +3187,54 @@ fn normalize_gh_run(mut v: serde_json::Value) -> serde_json::Value {
 struct CliExecBody {
     #[serde(default)]
     args: Vec<String>,
-    /// Optional working directory — must be an absolute path on the kernel host.
+    /// Optional working directory — an existing absolute directory on the
+    /// kernel host, outside credential locations.
     #[serde(default)]
     cwd: Option<String>,
 }
 
+/// Upper bound on one passthrough run. `wrangler deploy` and `gh run watch`
+/// finish well inside it; a command that never exits is killed.
+const CLI_EXEC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
 /// Run `<bin> <args...>` and return a structured envelope.
 ///
-/// The envelope always carries `exitCode` so the shell can mirror it without
-/// conflating subprocess exit status with HTTP status. HTTP 200 on spawn
-/// success (even for nonzero exit), 502 only when the binary cannot be
-/// launched at all.
-async fn cli_exec(bin: &str, body: CliExecBody) -> axum::response::Response {
+/// `tool`'s limits apply first (see `cli_exec::check_request`): a refused
+/// request returns 403 and starts nothing. The envelope always carries
+/// `exitCode` so the shell can mirror it without conflating subprocess exit
+/// status with HTTP status. HTTP 200 on spawn success (even for nonzero
+/// exit), 502 only when the binary cannot be launched at all, 504 when the
+/// run exceeds [`CLI_EXEC_TIMEOUT`].
+async fn cli_exec(
+    tool: crate::cli_exec::CliTool,
+    bin: &str,
+    body: CliExecBody,
+) -> axum::response::Response {
+    let cwd = match crate::cli_exec::check_request(tool, &body.args, body.cwd.as_deref()) {
+        Ok(cwd) => cwd,
+        Err(reason) => return (StatusCode::FORBIDDEN, reason).into_response(),
+    };
     let start = std::time::Instant::now();
     let mut cmd = cli_command(bin);
-    cmd.args(&body.args);
-    if let Some(cwd) = body.cwd.as_ref() {
+    cmd.args(&body.args).kill_on_drop(true);
+    if let Some(cwd) = cwd {
         cmd.current_dir(cwd);
     }
 
-    match cmd.output().await {
+    let output = match tokio::time::timeout(CLI_EXEC_TIMEOUT, cmd.output()).await {
+        Ok(r) => r,
+        Err(_) => {
+            return (
+                StatusCode::GATEWAY_TIMEOUT,
+                format!(
+                    "{bin} did not finish within {}s",
+                    CLI_EXEC_TIMEOUT.as_secs()
+                ),
+            )
+                .into_response()
+        }
+    };
+    match output {
         Ok(out) => {
             let envelope = serde_json::json!({
                 "stdout": String::from_utf8_lossy(&out.stdout),
@@ -3224,11 +3253,13 @@ async fn cli_exec(bin: &str, body: CliExecBody) -> axum::response::Response {
 }
 
 async fn wrangler_exec_passthrough(Json(body): Json<CliExecBody>) -> impl IntoResponse {
-    cli_exec("wrangler", body).await
+    let tool = crate::cli_exec::CliTool::Wrangler;
+    cli_exec(tool, tool.bin(), body).await
 }
 
 async fn gh_exec_passthrough(Json(body): Json<CliExecBody>) -> impl IntoResponse {
-    cli_exec("gh", body).await
+    let tool = crate::cli_exec::CliTool::Gh;
+    cli_exec(tool, tool.bin(), body).await
 }
 
 // --- Wrangler Driver Handlers (LKM — delegates to native `wrangler` CLI) ---
@@ -6426,7 +6457,7 @@ Getting User settings...
             args: vec!["hello from cli_exec".to_string()],
             cwd: None,
         };
-        let resp = cli_exec("echo", body).await;
+        let resp = cli_exec(crate::cli_exec::CliTool::Gh, "echo", body).await;
         assert_eq!(resp.status(), StatusCode::OK);
         let bytes = resp.into_body().collect().await.unwrap().to_bytes();
         let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -6445,7 +6476,7 @@ Getting User settings...
             args: vec![],
             cwd: None,
         };
-        let resp = cli_exec("false", body).await;
+        let resp = cli_exec(crate::cli_exec::CliTool::Gh, "false", body).await;
         assert_eq!(resp.status(), StatusCode::OK);
         let bytes = resp.into_body().collect().await.unwrap().to_bytes();
         let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -6458,7 +6489,12 @@ Getting User settings...
             args: vec![],
             cwd: None,
         };
-        let resp = cli_exec("gctrl-definitely-not-a-binary-xyz", body).await;
+        let resp = cli_exec(
+            crate::cli_exec::CliTool::Gh,
+            "gctrl-definitely-not-a-binary-xyz",
+            body,
+        )
+        .await;
         assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
     }
 
@@ -6499,6 +6535,56 @@ Getting User settings...
             "unexpected status {}",
             resp.status()
         );
+    }
+
+    async fn post_exec_status(uri: &str, body: serde_json::Value) -> StatusCode {
+        let req = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        test_app().oneshot(req).await.unwrap().status()
+    }
+
+    #[tokio::test]
+    async fn test_exec_routes_refuse_credential_commands() {
+        for (uri, args) in [
+            ("/api/github/exec", serde_json::json!(["auth", "token"])),
+            (
+                "/api/github/exec",
+                serde_json::json!(["alias", "set", "--shell", "x", "id"]),
+            ),
+            (
+                "/api/github/exec",
+                serde_json::json!(["extension", "install", "o/gh-x"]),
+            ),
+            (
+                "/api/github/exec",
+                serde_json::json!(["config", "set", "pager", "x"]),
+            ),
+            ("/api/wrangler/exec", serde_json::json!(["auth", "token"])),
+            ("/api/wrangler/exec", serde_json::json!(["dev"])),
+        ] {
+            let status = post_exec_status(uri, serde_json::json!({ "args": args })).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{uri} {args}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_exec_routes_refuse_missing_cwd() {
+        let status = post_exec_status(
+            "/api/github/exec",
+            serde_json::json!({ "args": ["--version"], "cwd": "/definitely/not/a/dir" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let status = post_exec_status(
+            "/api/github/exec",
+            serde_json::json!({ "args": ["--version"], "cwd": "relative/dir" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
     }
 
     // --- Contributions inference (M5, gctrl-analytics §4) ---

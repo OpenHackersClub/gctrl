@@ -7,6 +7,7 @@ pub mod config;
 pub mod context;
 pub mod error;
 pub mod memory;
+pub mod path_guard;
 pub mod platform;
 pub mod schedule;
 pub mod types;

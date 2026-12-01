@@ -170,6 +170,8 @@ For any `gh` subcommand or verb the shell does not yet wrap, use `gctrl gh exec 
 
 **The kernel's working directory is NOT the caller's working directory.** Any flag that takes a file path (`--body-file`, `--input`, etc.) MUST be an **absolute path**. Relative paths fail with `open <path>: no such file or directory` from the kernel side. This applies only to `exec`; the wrapped commands do their own path handling.
 
+**Refused commands.** The kernel answers `403` without running `gh` for subcommands that print or change credentials (`gh auth token`, `gh auth login`), store code that runs later (`gh alias set`, `gh extension install`, `gh config set editor`), or write downloads to the kernel host (`gh release download`, `gh repo clone`), and for path arguments inside credential locations (`~/.ssh`, `~/.config`, `~/Library`). Run those in a terminal. The full list is in [dogfood-drivers.md § Limits](../dogfood-drivers.md#limits).
+
 **Examples:**
 
 ```sh

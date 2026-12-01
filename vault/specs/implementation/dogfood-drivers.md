@@ -24,19 +24,35 @@ gctrl gh exec -- pr merge 42 --squash --delete-branch
 ```
 
 Envelope: `{ stdout, stderr, exitCode, durationMs }`. HTTP is `200` whenever
-the subprocess *ran* (even if it exited non-zero); `502` only if the binary
-is missing. The shell writes stdout/stderr to the parent process's streams
-and `process.exit(exitCode)` when non-zero, so it behaves like a native
-wrapper.
+the subprocess *ran* (even if it exited non-zero); `403` when the request is
+refused (below) and nothing ran; `502` if the binary is missing; `504` when
+the run exceeds 15 minutes and is killed. The shell writes stdout/stderr to
+the parent process's streams and `process.exit(exitCode)` when non-zero, so it
+behaves like a native wrapper.
 
-This gives day-one coverage of every `gh` / `wrangler` subcommand — the typed
-routes below are additive, providing structured JSON for programmatic
-callers and nicer CLI output for common ops.
+This covers every other `gh` / `wrangler` subcommand — the typed routes below
+are additive, providing structured JSON for programmatic callers and nicer CLI
+output for common ops.
 
-**Security:** the kernel already runs as the user with access to
-`CLOUDFLARE_API_TOKEN` / `gh auth` creds, so `exec` is effectively RCE-as-user
-— the same trust boundary as running `wrangler` or `gh` directly. It is *not*
-a remote-exec surface: axum binds to `127.0.0.1:4318` only.
+### Limits
+
+The kernel holds the operator's GitHub and Cloudflare credentials, so the
+passthrough limits what a request can make the CLI do. The rules live in
+`kernel/crates/gctrl-otel/src/cli_exec.rs`.
+
+| Limit | Rule |
+|-------|------|
+| Environment | Every `gh` / `wrangler` child, typed or passthrough, starts with a cleared environment. It gets `PATH`, `HOME`, locale, temp dir, TLS and proxy variables, plus the tool's own variables: `GH_*`, `GITHUB_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` and `SSH_AUTH_SOCK` for `gh`; `CLOUDFLARE_*`, `WRANGLER_*` and `NODE_EXTRA_CA_CERTS` for `wrangler`. The daemon's other secrets never reach the child. |
+| Credential output | `gh auth` except `gh auth status` without `--show-token`; `wrangler auth`; `wrangler login`. |
+| Code that runs later | `gh alias set` / `import`; `gh extension install` / `upgrade` / `create`; `gh config set` for `editor`, `pager`, `browser` and `http_unix_socket`; `wrangler --config` naming anything other than `wrangler.toml`, `wrangler.json` or `wrangler.jsonc`. |
+| Code that runs on the kernel host | `gh codespace`; `wrangler dev`, `wrangler pages dev`; `wrangler init`, `generate`, `create`, `setup`. |
+| Files written to the kernel host | `gh release` / `run` / `attestation download`; `gh repo clone`, `--clone`; `gh gist clone`; `wrangler d1 export`; `wrangler r2 object get` without `--pipe`. |
+| Path arguments | An argument (or the text after `=` or `@` in it) that resolves into a credential location is refused: any top-level hidden entry of the home directory (`~/.ssh`, `~/.config`, `~/.zshrc`) and `~/Library` outside iCloud Drive, `CloudStorage` and the desktop app's vault. `--body-file` paths elsewhere, including hidden directories inside a checkout, pass. |
+| `cwd` | Optional. An existing absolute directory outside the credential locations. |
+
+`gh api` and the other subcommands act on GitHub and Cloudflare with the
+operator's credentials, exactly as the CLI does in a terminal; the kernel API
+token is what keeps that surface to the operator's own clients.
 
 ## `gctrl gh` — Typed Gap Fill
 
