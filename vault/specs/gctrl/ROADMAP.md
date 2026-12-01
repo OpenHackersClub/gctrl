@@ -121,7 +121,7 @@ Observe & Eval owns both the **substrate** (metrics, prompts, judges, datasets, 
 
 **Done when:** after a reboot, the `/agents` page lists every non-stale interactive run by project, and one click reopens a run in iTerm2 in its original directory.
 
-## Desktop on GPUI — Planned
+## Desktop on GPUI — In Progress
 
 **Goal:** Replace the Electron desktop app with a native GPUI app at parity on every desktop view except the deprecated inbox, in one process. Specs: [gctrl-desktop-gpui.md](../architecture/apps/gctrl-desktop-gpui.md), [desktop-gpui.md](../implementation/apps/desktop-gpui.md); decision: [adr-desktop-gpui.md](../architecture/apps/adr-desktop-gpui.md).
 

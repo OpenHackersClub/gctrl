@@ -1,7 +1,7 @@
 # gctrl Desktop — GPUI Implementation
 
-> [!info] Status: Planned
-> Architecture: [gctrl-desktop-gpui.md](../../architecture/apps/gctrl-desktop-gpui.md). Decision: [adr-desktop-gpui.md](../../architecture/apps/adr-desktop-gpui.md). Slices: [ROADMAP § Desktop on GPUI](../../gctrl/ROADMAP.md#desktop-on-gpui--planned).
+> [!info] Status: Implemented; the Electron sources leave the repo with the cutover slice ([#258](https://github.com/OpenHackersClub/gctrl/issues/258))
+> Architecture: [gctrl-desktop-gpui.md](../../architecture/apps/gctrl-desktop-gpui.md). Decision: [adr-desktop-gpui.md](../../architecture/apps/adr-desktop-gpui.md). Slices: [ROADMAP § Desktop on GPUI](../../gctrl/ROADMAP.md#desktop-on-gpui--in-progress).
 
 ## Project Layout
 
