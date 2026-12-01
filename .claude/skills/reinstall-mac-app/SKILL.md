@@ -1,136 +1,134 @@
 ---
 name: reinstall-mac-app
-description: Build the gctrl-desktop Electron app from the current branch and replace /Applications/gctrl.app with the fresh build. Quits the running app first, builds via `pnpm release:mac`, copies the new .app, and relaunches. Usage - /reinstall-mac-app [--branch <ref>] [--skip-pull] (defaults to the current HEAD; passes --branch to checkout that ref first; --skip-pull leaves the working tree alone).
+description: Build the native gctrl desktop app (GPUI, `apps/gctrl-desktop/native/`) from the current branch with `bundle.sh --arch native` and replace /Applications/gctrl.app with it. Quits the running app, smoke-tests the new bundle in place, moves the old app into a backup directory, copies the new one with `ditto`, and relaunches. Usage - /reinstall-mac-app [--branch <ref>] [--skip-pull] [--backup-dir <dir>] (defaults to the current HEAD; --branch checks that ref out first; --skip-pull leaves the working tree alone; --backup-dir sets where the old app goes, default ~/.local/share/gctrl/app-backups).
 ---
 
-End-to-end "rebuild and replace `/Applications/gctrl.app`" workflow. The user runs this when they want their installed Mac app to reflect the latest code — typically after a kernel or renderer change has merged to main.
+Rebuild and replace `/Applications/gctrl.app`. The operator runs this when the installed app should reflect the current code, typically after a desktop or kernel change merges to main.
 
-Six phases: **prep → build → quit → validate → install → verify**. Each phase has its own failure mode; surface errors to the user before proceeding rather than carrying broken artifacts forward.
+Six phases: **prep → build → quit → validate → install → relaunch**. Each phase has its own failure mode; surface the error and stop rather than carrying a broken artifact forward.
 
-The **validate** phase smoke-tests the freshly built `.app` in place — launching it from `release/mac-arm64/`, polling the kernel sidecar, and hitting the two endpoints the renderer bootstraps from (`/api/analytics`, `/api/board/projects`) — *before* `/Applications/gctrl.app` is touched. A broken build must never replace a working install. If validation fails, abort and leave the existing install alone.
+The **validate** phase launches the new bundle from its build directory and checks it before `/Applications/gctrl.app` is touched. A broken build never replaces a working install.
 
 ## Inputs
 
-The user's argument string is optional. Parse:
+The argument string is optional. Parse:
 
-- `--branch <ref>` (or `-b <ref>`) — checkout this ref before building. If the worktree is already on the ref, no-op. If dirty, abort with a clear message rather than stashing.
-- `--skip-pull` — don't run `git fetch` / sync; build whatever HEAD points at.
+- `--branch <ref>` (or `-b <ref>`): check out this ref before building. No-op if HEAD is already on it. If the working tree is dirty, abort with a clear message; never stash.
+- `--skip-pull`: no `git fetch`; build whatever HEAD points at.
+- `--backup-dir <dir>`: the directory that receives the old app. Default `~/.local/share/gctrl/app-backups`.
 
-Default: build the current HEAD as-is, but `git fetch origin` so the user knows whether they're behind.
+Default: build the current HEAD as-is, after a `git fetch origin` so the operator knows whether the checkout is behind.
 
-## Phase 1 — Prep
+## Phase 1: Prep
 
-1. Confirm we're inside a gctrl checkout: `apps/gctrl-desktop/package.json` exists. If not, abort.
-2. Confirm Apple targets installed: `rustup target list --installed | grep apple-darwin` returns both `aarch64-apple-darwin` and `x86_64-apple-darwin`. If missing, run `rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
-3. Confirm `lipo` and `cargo` on PATH (the universal2 build script needs both).
-4. Unless `--skip-pull`: `git fetch origin` and report `git log --oneline HEAD..origin/<base>` so the user knows whether the install will be ahead/behind main.
-5. If `--branch <ref>` was passed: `git checkout <ref>` (only if working tree is clean).
-6. `pnpm install --frozen-lockfile` (cheap; no-ops if nothing changed).
+1. Confirm macOS: `uname` is `Darwin`.
+2. Unless `--skip-pull`: `git fetch origin` and report `git log --oneline HEAD..origin/main`.
+3. If `--branch <ref>` was passed: `git checkout <ref>` (only if the working tree is clean).
+4. Confirm the checkout: `apps/gctrl-desktop/native/scripts/bundle.sh` exists. If not, abort.
+5. Confirm full Xcode: `xcode-select -p` must not point at `CommandLineTools`. GPUI needs the Xcode SDK.
+6. Confirm the Metal toolchain: `xcrun metal --version` succeeds. If it fails, run `xcodebuild -downloadComponent MetalToolchain` and re-check.
+7. Install the app's Rust toolchain: `cd apps/gctrl-desktop/native && rustup toolchain install`. It reads `rust-toolchain.toml` (Rust 1.100.1 with both apple-darwin targets). The kernel builds on the default toolchain at the repo root.
+8. Confirm `node` is on PATH; `bundle.sh` reads the bundle identifier from `apps/gctrl-desktop/package.json` with it.
 
-Don't run any tests in this phase — the install is a hot path. Tests belong in CI.
+Run no tests here. Tests belong in CI.
 
-## Phase 2 — Build
+## Phase 2: Build
 
-Run from `apps/gctrl-desktop/`:
+From the repo root:
 
 ```sh
-pnpm release:mac
+bash apps/gctrl-desktop/native/scripts/bundle.sh --arch native
 ```
 
-This expands to:
-1. `pnpm build:kernel` — universal2 `gctrld` via vanilla cargo + lipo (~6 min).
-2. `pnpm build` — electron-vite bundles main + preload (~30s).
-3. `pnpm build:renderer-spa` — gctrl-board SPA, copied to `out/renderer/` (~10s).
-4. `electron-builder --mac` — packs `release/mac-arm64/gctrl.app` and a .dmg (~2 min).
+It builds the app and the kernel for the host architecture only, signs the kernel and then the bundle, and writes `apps/gctrl-desktop/native/dist/gctrl.app` with a DMG, the feed zip and `latest.json` next to it. Save the app path as `NEW_APP`.
 
-**Critical:** run this in the background (`run_in_background: true`) and tee stdout to `.tmp/build-<timestamp>.log` so the user can tail it. Don't poll inline — the runtime will notify on completion.
+Run it in the background (`run_in_background: true`) and tee its output to `.tmp/reinstall-<timestamp>.log`, so the operator can tail it. Do not poll inline; the runtime reports completion.
 
-`APPLE_API_KEY` is rarely set locally, so notarization auto-skips per `apps/gctrl-desktop/build/notarize.cjs`. The .app is therefore unsigned — fine for personal install, NOT for distribution. Mention this in the final summary so the user isn't surprised when Gatekeeper challenges them on first launch.
+Signing follows the environment:
 
-If the build fails:
-- `cargo` compile errors → surface the first error verbatim and stop. Don't try auto-fixes; the user wants the install, not a code change.
-- `electron-builder` errors → most commonly missing icons/entitlements. Surface the message verbatim.
-- DO NOT proceed to Phase 3 with stale artifacts.
+- `GCTRL_SIGN_IDENTITY` unset (the usual local case): the bundle is signed ad hoc and not notarized. Fine for a personal install, not for distribution. An ad-hoc app installs no updates from the feed, and macOS privacy grants (Accessibility, Automation) keyed to the old signature need granting again.
+- `GCTRL_SIGN_IDENTITY` set to a Developer ID Application identity: Developer ID signature; notarized as well when `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` are set.
 
-## Phase 3 — Quit
+If the build fails, surface the first `cargo`, `codesign` or `hdiutil` error verbatim and stop. Do not attempt code fixes; the operator asked for an install, not a change.
 
-The new .app can't replace a running one. Before installing:
+## Phase 3: Quit
 
-1. Quit the running GUI: `osascript -e 'tell application "gctrl" to quit'`. Tolerate "process not found" silently.
-2. Kill stragglers (sidecar `gctrld` won't always die with the parent): `pkill -f "gctrl.app/Contents"` and `pkill -x gctrld`. Both are idempotent — exit code 1 just means "nothing to kill".
-3. Wait up to 3s for `lsof | grep "/Applications/gctrl.app"` to drain. If anything is still holding files, surface it and ask the user before forcing.
+A running app cannot be replaced safely.
 
-## Phase 4 — Validate (in place, before install)
+1. If `pgrep -f "/Applications/gctrl.app/Contents/MacOS/gctrl"` finds the app, quit it: `osascript -e 'tell application "/Applications/gctrl.app" to quit'`. Quit stops the kernel sidecar the app spawned (SIGTERM, then SIGKILL after 5 s).
+2. Wait up to 8 s for those processes to exit, then kill stragglers inside the bundle: `pkill -f "/Applications/gctrl.app/Contents/"`. Exit code 1 means nothing was running.
+3. Leave any kernel outside the bundle alone: a CLI `gctrld serve` or a launchd-managed `gctrld` keeps serving `:4318`, and the app uses it instead of spawning its own.
+4. If `lsof +D /Applications/gctrl.app` still lists open files, surface the holders and ask before forcing.
 
-The whole point of this phase: catch a broken build *before* it replaces a working `/Applications/gctrl.app`. Run the freshly built `.app` from its build directory, prove the kernel sidecar is healthy and the renderer's bootstrap endpoints respond, then quit it. If anything below fails, **abort and do not proceed to Phase 5** — the existing install stays untouched.
+## Phase 4: Validate (in place, before install)
 
-1. **Locate the new .app**: `apps/gctrl-desktop/release/mac-arm64/gctrl.app` (Apple Silicon hosts) or `release/mac/gctrl.app` (Intel). Universal2 builds emit `mac-universal/`. Check all three. Save the path as `NEW_APP` for the rest of this phase.
-2. **Bundle sanity-check**:
-   - `defaults read $NEW_APP/Contents/Info CFBundleVersion` returns a non-empty string.
-   - `$NEW_APP/Contents/MacOS/gctrl` exists and is executable.
-   - `$NEW_APP/Contents/Resources/kernel/gctrl-kernel` exists and is executable (the bundled sidecar — the renderer can't reach the kernel without it).
-3. **Strip quarantine on the build output** so Gatekeeper doesn't intercept the test launch: `xattr -dr com.apple.quarantine $NEW_APP`. Tolerate "no such xattr" silently.
-4. **Confirm :4318 is free** (Phase 3 should have done this — re-check): `lsof -iTCP:4318 -sTCP:LISTEN` returns nothing. If anything is still bound, abort with the holder's PID.
-5. **Launch in place**: `open -na $NEW_APP`. The `-n` forces a fresh instance even if a stale one is registered.
-6. **Wait for kernel bind** (up to 30s, poll every 1s): `curl -fsS http://127.0.0.1:4318/health`. Must return JSON with `status: "ok"`.
-7. **Hit the renderer's bootstrap endpoints** — these are the calls the user's renderer makes on first paint, and the same calls that produced "Failed to load overview" / "Is the kernel running on :4318?" in earlier broken builds:
-   - `curl -fsS http://127.0.0.1:4318/api/macos/health` — must return JSON with `os == "macos"`. Report `permissions.accessibility` for the summary.
-   - `curl -fsS http://127.0.0.1:4318/api/analytics` — must return HTTP 200 with parseable JSON (this is the analytics-overview endpoint the AnalyticsPage fetches; if it 404s or 500s, the bundled kernel is missing routes).
-   - `curl -fsS http://127.0.0.1:4318/api/board/projects` — must return HTTP 200 with a JSON array (the board renderer's first call; if it errors, the bundled DB or driver-board is wrong).
-   - Any non-2xx, parse failure, or timeout (>5s per endpoint) → abort.
-8. **Quit the test instance** so Phase 5 can replace files cleanly: `osascript -e 'tell application "gctrl" to quit'`, then `pkill -f "$NEW_APP/Contents"` and `pkill -x gctrld` (idempotent). Wait up to 3s for `:4318` to free.
+If any step fails, **stop before Phase 5**. The existing install stays untouched.
 
-If anything in steps 1–7 fails:
-- Surface the failing endpoint / error verbatim.
-- Tail `~/Library/Logs/gctrl/*.log` and surface the last 30 lines.
-- Do NOT proceed to Phase 5.
-- Tell the user the existing `/Applications/gctrl.app` is unchanged.
+1. **Bundle checks**:
+   - `codesign --verify --deep --strict "$NEW_APP"` passes.
+   - `"$NEW_APP/Contents/MacOS/gctrl"` and `"$NEW_APP/Contents/Resources/kernel/gctrl-kernel"` exist and are executable; `lipo -archs` on each lists the host architecture.
+   - `defaults read "$NEW_APP/Contents/Info" CFBundleShortVersionString` returns a version.
+2. **Kernel mode**: record whether `lsof -nP -iTCP:4318 -sTCP:LISTEN` shows a listener. With one, the new app uses that external kernel; without one, it spawns its bundled kernel.
+3. **Launch in place**: `xattr -dr com.apple.quarantine "$NEW_APP"` (tolerate "no such xattr"), then `open -n "$NEW_APP"`.
+4. **App stays up**: after 5 s, `pgrep -f "$NEW_APP/Contents/MacOS/gctrl"` still finds it. A crash on launch ends validation; report the newest `~/Library/Logs/DiagnosticReports/gctrl-*.ips`.
+5. **Kernel answers**: poll `curl -fsS http://127.0.0.1:4318/health` every 1 s for up to 30 s; the body has `"status":"ok"`. When no external kernel was listening, `pgrep -f "$NEW_APP/Contents/Resources/kernel/gctrl-kernel"` also finds the bundled sidecar.
+6. **First-view endpoints**, each a 2xx with parseable JSON:
+   - `curl -fsS --max-time 30 http://127.0.0.1:4318/api/agents`: the agents board, the first window's route. It can take up to 30 s on a cold transcript index.
+   - `curl -fsS --max-time 5 http://127.0.0.1:4318/api/macos/power`: the status item's state. Report `supported` for the summary.
+   - `curl -fsS --max-time 5 http://127.0.0.1:4318/api/macos/health`: `os` is `macos`. Report `permissions.accessibility` for the summary.
+7. **Quit the test instance**: `osascript -e "tell application \"$NEW_APP\" to quit"`, wait up to 8 s, then `pkill -f "$NEW_APP/Contents/"`. Unregister the build copy so `gctrl://` links never resolve to it: `"$LSREGISTER" -u "$NEW_APP"`, where `LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister`.
 
-## Phase 5 — Install
+On failure: surface the failing check verbatim, tell the operator `/Applications/gctrl.app` is unchanged, and stop.
 
-By the time we get here, Phase 4 has proven the new bundle is healthy. The install is now a near-mechanical replace:
+## Phase 5: Install
 
-1. Replace: `rm -rf /Applications/gctrl.app && cp -R $NEW_APP /Applications/`. If `rm` needs sudo, surface that; don't auto-escalate.
-2. Strip the macOS quarantine xattr on the installed copy: `xattr -dr com.apple.quarantine /Applications/gctrl.app`. Tolerate "no such xattr" silently.
+1. **Move the old app aside**, if one is installed:
+   ```sh
+   BACKUP="${BACKUP_DIR:-$HOME/.local/share/gctrl/app-backups}/$(date -u +%Y%m%dT%H%M%SZ)"
+   mkdir -p "$BACKUP"
+   mv /Applications/gctrl.app "$BACKUP/gctrl.app"
+   "$LSREGISTER" -u "$BACKUP/gctrl.app"
+   ```
+   Unregistering keeps LaunchServices from routing `gctrl://` links or Login Item launches to the backup, which carries the same bundle identifier.
+2. **Copy the new app**: `ditto "$NEW_APP" /Applications/gctrl.app`. `ditto` preserves the signature, extended attributes and symlinks.
+3. If the copy fails, restore the backup with `mv "$BACKUP/gctrl.app" /Applications/gctrl.app` and stop.
+4. `xattr -dr com.apple.quarantine /Applications/gctrl.app` (tolerate "no such xattr"), then `"$LSREGISTER" -f /Applications/gctrl.app` so the installed copy owns the `gctrl` scheme.
 
-If the build was unsigned, also note: first launch via Finder will need right-click → Open. Launching via `open -a` (next phase) bypasses that, so it works without manual intervention.
+If `/Applications` needs `sudo`, surface that and ask; never escalate on your own.
 
-## Phase 6 — Verify
+## Phase 6: Relaunch and verify
 
-Validation already happened in Phase 4 against the same artifact. This phase is a sanity check that the *copy* in `/Applications/` boots identically.
-
-1. Launch: `open -a /Applications/gctrl.app`.
-2. Wait up to 30s for the kernel sidecar to bind: poll `curl -fsS http://127.0.0.1:4318/health` every 1s.
-3. Re-hit the bootstrap endpoints (same as Phase 4 step 7) on the installed copy: `/api/macos/health`, `/api/analytics`, `/api/board/projects`. All three must return 200. If any regress between Phase 4 and Phase 6, the install is broken — surface the diff and tell the user (don't try to "fix" it).
-4. If the kernel never binds: tail `~/Library/Logs/gctrl/*.log` (or wherever the desktop wires logs in this version) and surface the last 30 lines.
+1. `open -a /Applications/gctrl.app`.
+2. Repeat Phase 4 steps 4–6 against `/Applications/gctrl.app`. A check that passed in Phase 4 and fails now means the copy is broken: report the difference and the backup path. Do not try to repair it.
 
 ## Final summary
-
-Output:
 
 ```
 ## Reinstall Summary
 
 **Built from**: <commit SHA> (<branch>)
-**Validation**: ✓ smoke-tested in-place before install (/health, /api/macos/health, /api/analytics, /api/board/projects all 200)
-**Installed at**: /Applications/gctrl.app
-**Notarized**: yes / no (skipped: APPLE_API_KEY not set)
-**Kernel health**: ✓ http://127.0.0.1:4318/health responding
-**macOS driver**: os=macos · permissions.accessibility=<state> · capabilities=<list>
+**Validation**: passed in place before install (bundle signature, launch, /health, /api/agents, /api/macos/power, /api/macos/health)
+**Installed at**: /Applications/gctrl.app (<version>)
+**Previous app**: <backup path>, or none installed
+**Signature**: ad hoc / Developer ID (notarized: yes / no)
+**Kernel**: external on :4318 / bundled sidecar
+**macOS driver**: power supported=<bool> · permissions.accessibility=<state>
 
 ### Next steps
-- [ ] If `permissions.accessibility != "granted"`, open Settings → macOS Spaces in the app and click Grant Accessibility.
-- [ ] Re-grant Accessibility if you replaced the binary — TCC pins by code-signature/path, and a fresh unsigned build is treated as a different process.
+- [ ] If `permissions.accessibility` is not `granted`, open Settings → macOS Spaces in the app and grant Accessibility.
+- [ ] After an ad-hoc install, grant Accessibility and Automation again: macOS keys those grants to the code signature.
+- [ ] Restore the previous app with: quit gctrl, `mv /Applications/gctrl.app <somewhere>`, `mv <backup path>/gctrl.app /Applications/`.
 ```
 
-Keep it under 16 lines.
+Keep it under 18 lines.
 
 ## Guardrails
 
-- **Never replace `/Applications/gctrl.app` if Phase 4 validation failed.** A working install is more valuable than a fresh broken one. Abort, surface the failure, leave the existing install alone.
-- Never auto-escalate to sudo. If `/Applications/gctrl.app` can't be replaced as the current user, surface and ask.
-- Never skip the Quit phase — overwriting a running .app produces a half-broken bundle that crashes on next launch.
-- Never silently swallow build errors. The user wanted the install, not a misleading "OK" on a failed build.
-- Preserve the previous `.app` only if the user passes `--keep-old`; otherwise the simplest contract ("the install reflects the build") wins.
-- Don't run any GUI apps that require user interaction (e.g., don't open System Settings) — surface the action in the summary instead.
-- This skill is macOS-only. If `uname` reports anything else, abort with a message rather than failing partway through.
+- Never replace `/Applications/gctrl.app` if Phase 4 failed.
+- Never delete the old app; move it into the backup directory. Pruning backups is the operator's call.
+- Never escalate to `sudo` on your own.
+- Never skip the Quit phase: copying over a running bundle leaves a half-replaced app.
+- Never kill a kernel that runs outside the bundle (`gctrld serve`, launchd). Only processes under `gctrl.app/Contents/` belong to the app.
+- Never swallow build errors; a misleading "OK" on a failed build is worse than a failure.
+- Never open apps that wait for input (for example System Settings); list the action in the summary.
+- macOS only. If `uname` is not `Darwin`, abort before Phase 2.
