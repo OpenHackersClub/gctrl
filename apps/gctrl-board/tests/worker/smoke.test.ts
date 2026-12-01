@@ -48,15 +48,25 @@ describe("Worker API smoke tests", () => {
       }),
     ))
 
-  it("OPTIONS /api/board/projects returns CORS headers", () =>
+  it("OPTIONS /api/board/projects sends no CORS headers (same-origin API)", () =>
     runTest(
       Effect.gen(function* () {
         const client = yield* HttpClient.HttpClient
         const res = yield* client.execute(
           HttpClientRequest.options(`${HOST}/api/board/projects`),
         )
-        expect(res.status).toBe(204)
-        expect(res.headers["access-control-allow-origin"]).toBe("*")
+        expect(res.status).toBe(404)
+        expect(res.headers["access-control-allow-origin"]).toBeUndefined()
+      }),
+    ))
+
+  it("GET /api/board/projects sends no CORS headers", () =>
+    runTest(
+      Effect.gen(function* () {
+        const client = yield* HttpClient.HttpClient
+        const res = yield* client.get(`${HOST}/api/board/projects`)
+        expect(res.status).toBe(200)
+        expect(res.headers["access-control-allow-origin"]).toBeUndefined()
       }),
     ))
 

@@ -241,7 +241,7 @@ Mirrors `gctrl-board` to avoid divergence:
 - Tailwind v4 + **shadcn/ui** primitives (vendored under `apps/gctrl-board/web/src/components/ui/`). Tokens are declared once in `index.css` `@theme` and inherited by every primitive (`bg-card`, `text-muted-foreground`, `text-primary`, etc.) so the operator-tool aesthetic stays consistent across analytics, kanban, and gantt without re-themeing each component. Primitives in active use today: `Tabs`, `Card`, `Table`, `Badge`, `ToggleGroup`, `Tooltip`, `Button`. Dense tables by default — this is an operator tool, not a marketing site.
 - Routes: `/overview`, `/sessions`, `/sessions/:id`, `/prompts`, `/evals`, `/usage`, `/contributions`.
 
-The Worker itself is a **thin facade**: it proxies to the kernel HTTP API and serves the SPA bundle. No D1, no business logic in the Worker. This follows the [Kernel is source of truth; Worker is facade](../../../CLAUDE.md) invariant.
+The Worker is a **facade**: it serves the SPA bundle, answers the population-wide rollups and the session list from a D1 mirror that its cron fills from the kernel, and forwards the kernel-only reads (latency, narrowed rollups, traces, prompts, SSE, contributions, network traffic) through its kernel allowlist with the kernel's bearer token. Every API request needs a Cloudflare Access JWT. Routes, allowlist and configuration: [gctrl-board deployment](../../implementation/apps/deployment.md#kernel-routes). This follows the [Kernel is source of truth; Worker is facade](../../../CLAUDE.md) invariant.
 
 ## Internal vs. External Agent Attribution
 

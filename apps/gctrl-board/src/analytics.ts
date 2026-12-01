@@ -7,10 +7,11 @@
  * KERNEL_URL/api/analytics/* every cron tick and upserts here.
  *
  * Latency percentiles stay on the kernel (D1 lacks PERCENTILE_CONT) — that
- * route is handled by the kernel proxy fallback in worker.ts.
+ * route is on the kernel allowlist in kernel.ts.
  */
 import { Context, Effect, Schema } from "effect"
 import { D1Client, D1Error } from "./d1.js"
+import { kernelFetch, type KernelTarget } from "./kernel.js"
 
 // ── Kernel fetch error — tagged so failures stay shaped, not stringified ──
 
@@ -24,13 +25,14 @@ export class KernelFetchError extends Schema.TaggedError<KernelFetchError>()(
 const jsonResponse = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), {
     status,
-    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+    headers: { "Content-Type": "application/json" },
   })
 
-// ── Kernel config — runtime view of env.KERNEL_URL ──
+// ── Kernel config — runtime view of env.KERNEL_URL + env.KERNEL_API_TOKEN ──
 
 export interface KernelConfigShape {
-  readonly kernelUrl: string | undefined
+  /** Null unless both KERNEL_URL and KERNEL_API_TOKEN are set. */
+  readonly target: KernelTarget | null
 }
 export class KernelConfig extends Context.Tag("KernelConfig")<KernelConfig, KernelConfigShape>() {}
 
@@ -159,7 +161,7 @@ export const getScoreSummary: AnalyticsHandler = (req) =>
     if (!name) {
       return new Response(JSON.stringify({ error: "name query param required" }), {
         status: 400,
-        headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+        headers: { "Content-Type": "application/json" },
       })
     }
     const db = yield* D1Client
@@ -218,7 +220,7 @@ export const getSession: AnalyticsHandler = (_req, params) =>
     if (!row) {
       return new Response(JSON.stringify({ error: "Session not found" }), {
         status: 404,
-        headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+        headers: { "Content-Type": "application/json" },
       })
     }
     const { synced_at, ...rest } = row
@@ -235,7 +237,8 @@ export interface SyncState {
   last_error: string | null
 }
 
-// GET /api/analytics/sync-status — surfaces sync_state rows + whether KERNEL_URL is set.
+// GET /api/analytics/sync-status — surfaces sync_state rows + whether the kernel
+// is configured (KERNEL_URL and KERNEL_API_TOKEN both set).
 // Frontend uses this to render "last synced 2m ago" / "kernel not configured" / etc.
 export const getSyncStatus: AnalyticsHandler = () =>
   Effect.gen(function* () {
@@ -246,7 +249,7 @@ export const getSyncStatus: AnalyticsHandler = () =>
        FROM analytics_sync_state ORDER BY resource`,
     )) as unknown as SyncState[]
     return jsonResponse({
-      kernel_url_configured: Boolean(cfg.kernelUrl),
+      kernel_url_configured: cfg.target !== null,
       resources: rows,
     })
   })
@@ -257,18 +260,19 @@ export const getSyncStatus: AnalyticsHandler = () =>
 export const triggerSync: AnalyticsHandler = () =>
   Effect.gen(function* () {
     const cfg = yield* KernelConfig
-    if (!cfg.kernelUrl) {
+    const target = cfg.target
+    if (!target) {
       return new Response(
-        JSON.stringify({ error: "KERNEL_URL not configured" }),
+        JSON.stringify({ error: "KERNEL_URL and KERNEL_API_TOKEN must both be set" }),
         {
           status: 503,
-          headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+          headers: { "Content-Type": "application/json" },
         },
       )
     }
     const db = yield* D1Client
     yield* Effect.tryPromise({
-      try: () => syncFromKernel(db.raw, makeKernelClient(cfg.kernelUrl!)),
+      try: () => syncFromKernel(db.raw, makeKernelClient(target)),
       catch: (e) => new D1Error({ message: String(e) }),
     })
     const rows = (yield* db.query(
@@ -284,12 +288,12 @@ export interface KernelClient {
   fetchJson: <A, I>(path: string, schema: Schema.Schema<A, I, never>) => Promise<A>
 }
 
-export const makeKernelClient = (kernelUrl: string): KernelClient => ({
+export const makeKernelClient = (target: KernelTarget): KernelClient => ({
   fetchJson: async <A, I>(
     path: string,
     schema: Schema.Schema<A, I, never>,
   ): Promise<A> => {
-    const res = await fetch(new URL(path, kernelUrl).toString())
+    const res = await kernelFetch(target, path)
     if (!res.ok) {
       throw new KernelFetchError({ path, message: `HTTP ${res.status}` })
     }

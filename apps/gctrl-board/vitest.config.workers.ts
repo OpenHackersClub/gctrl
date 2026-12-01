@@ -12,6 +12,9 @@ export default defineWorkersConfig({
     poolOptions: {
       workers: {
         wrangler: { configPath: "./wrangler.toml" },
+        // Route tests run without Cloudflare Access; access.test.ts covers
+        // the JWT check with its own env.
+        miniflare: { bindings: { ALLOW_ANONYMOUS: "true" } },
       },
     },
   },

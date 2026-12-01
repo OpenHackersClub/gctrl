@@ -2,14 +2,23 @@
  * gctrl-board Cloudflare Worker entry point.
  *
  * Routes:
- *   /api/board/*  → D1-backed board API (Effect-TS handlers)
- *   /api/*        → proxied to KERNEL_URL when configured (facade over kernel HTTP API)
+ *   /api/*          → Cloudflare Access JWT check (src/access.ts), then:
+ *     /api/board/*, /api/analytics/*, /api/sessions[/:id], /api/sync/status
+ *                   → D1-backed handlers (Effect-TS)
+ *     KERNEL_ROUTES → forwarded to the kernel with its bearer token (src/kernel.ts)
+ *     anything else → 404
  *   everything else → static assets (SPA with fallback routing)
  *
  * Each API handler is an Effect program using D1Client, with tagged errors
  * caught and mapped to HTTP responses at the boundary.
  */
 import { Effect } from "effect"
+import {
+  type AccessEnv,
+  type AccessVerifier,
+  makeAccessVerifier,
+  unauthorizedResponse,
+} from "./access.js"
 import {
   getAlerts,
   getCost,
@@ -26,21 +35,32 @@ import {
   triggerSync,
 } from "./analytics.js"
 import { D1Client, D1Error, makeD1Client } from "./d1.js"
+import {
+  forwardToKernel,
+  type KernelEnv,
+  kernelFetch,
+  kernelTarget,
+  matchKernelRoute,
+} from "./kernel.js"
 
-interface Env {
+export interface Env extends AccessEnv, KernelEnv {
   ASSETS: Fetcher
   DB: D1Database
   /**
-   * Base URL for the gctrl kernel daemon. When set, the Worker proxies
-   * unmatched /api/* paths to the kernel and runs the analytics sync cron;
-   * see src/analytics.ts and the proxyToKernel fallback below. Defaults to
-   * localhost for dev — Cloudflare edge cannot reach localhost, so deployed
-   * Workers must point this at a publicly-reachable kernel.
+   * Base URL of the gctrl kernel HTTP API. The Edge cannot reach localhost,
+   * so a deployed Worker needs a publicly reachable kernel (tunnel or hosted).
+   * The Worker calls the kernel only when KERNEL_API_TOKEN is also set.
    */
   KERNEL_URL?: string
+  /** Kernel API token (Wrangler secret), sent as `Authorization: Bearer`. */
+  KERNEL_API_TOKEN?: string
+  /** Cloudflare Access team domain, e.g. `https://<team>.cloudflareaccess.com`. */
+  ACCESS_TEAM_DOMAIN?: string
+  /** Cloudflare Access application audience (AUD) tag. */
+  ACCESS_AUD?: string
+  /** `"true"` serves /api/* without Access when no Access var is set. Local/test only. */
+  ALLOW_ANONYMOUS?: string
 }
-
-const KERNEL_URL_DEFAULT = "http://127.0.0.1:4318"
 
 const EMPTY_ROLLUP = {
   total: 0,
@@ -61,57 +81,45 @@ const EMPTY_INBOX_STATS = {
 }
 
 /**
- * Proxy `GET /api/board/issues/:id/acceptance` to the kernel. Kernel owns
- * the acceptance_checks table; the Worker is a read facade. Falls back to
- * an empty rollup when the kernel is unreachable so the UI can keep rendering.
+ * Read `path` from the kernel as JSON, or return `fallback` when the kernel is
+ * not configured, unreachable or answers with an error. The UI keeps
+ * rendering, and its polling fetches never surface as failed requests.
  */
-async function proxyAcceptanceRollup(id: string, env: Env): Promise<Response> {
-  const base = (env.KERNEL_URL ?? KERNEL_URL_DEFAULT).replace(/\/$/, "")
+async function kernelJsonOr(env: Env, path: string, fallback: unknown): Promise<Response> {
+  const target = kernelTarget(env)
+  if (!target) return jsonResponse(fallback)
   try {
-    const upstream = await fetch(`${base}/api/board/issues/${id}/acceptance`)
-    if (!upstream.ok) return jsonResponse(EMPTY_ROLLUP)
-    const data = await upstream.json()
-    return jsonResponse(data)
+    const upstream = await kernelFetch(target, path)
+    if (!upstream.ok) return jsonResponse(fallback)
+    return jsonResponse(await upstream.json())
   } catch {
-    return jsonResponse(EMPTY_ROLLUP)
+    return jsonResponse(fallback)
   }
 }
 
 /**
- * Proxy `GET /api/inbox/stats` to the kernel. Kernel owns inbox state; the
- * Worker is a read facade. Falls back to a zero-stats payload when the kernel
- * is unreachable or `KERNEL_URL` is unset (preview/dev), so the UI's polling
- * stats fetch doesn't surface as a failed request to the CDP observer.
+ * `GET /api/board/issues/:id/acceptance` — the kernel owns the
+ * acceptance_checks table; the Worker is a read facade.
  */
-async function proxyInboxStats(env: Env): Promise<Response> {
-  if (!env.KERNEL_URL) return jsonResponse(EMPTY_INBOX_STATS)
-  const base = env.KERNEL_URL.replace(/\/$/, "")
-  try {
-    const upstream = await fetch(`${base}/api/inbox/stats`)
-    if (!upstream.ok) return jsonResponse(EMPTY_INBOX_STATS)
-    const data = await upstream.json()
-    return jsonResponse(data)
-  } catch {
-    return jsonResponse(EMPTY_INBOX_STATS)
-  }
-}
+const proxyAcceptanceRollup = (id: string, env: Env): Promise<Response> =>
+  kernelJsonOr(env, `/api/board/issues/${id}/acceptance`, EMPTY_ROLLUP)
+
+/** `GET /api/inbox/stats` — the kernel owns inbox state; the Worker is a read facade. */
+const proxyInboxStats = (env: Env): Promise<Response> =>
+  kernelJsonOr(env, "/api/inbox/stats", EMPTY_INBOX_STATS)
 
 // ── HTTP helpers ──
 
 const jsonResponse = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), {
     status,
-    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+    headers: { "Content-Type": "application/json" },
   })
 
 const errorResponse = (message: string, status = 400) =>
   jsonResponse({ error: message }, status)
 
-const noContent = () =>
-  new Response(null, {
-    status: 204,
-    headers: { "Access-Control-Allow-Origin": "*" },
-  })
+const noContent = () => new Response(null, { status: 204 })
 
 // ── Row parsing (JSON array columns stored as TEXT in D1) ──
 
@@ -579,7 +587,7 @@ const routes: Route[] = [
 
   // Analytics — D1-backed reads (kept in sync from kernel by the scheduled handler).
   // /api/analytics/latency stays unmirrored: D1 lacks PERCENTILE_CONT, so it
-  // falls through to the kernel proxy in the fetch handler below.
+  // is served from KERNEL_ROUTES (src/kernel.ts).
   defineRoute("GET", "/api/analytics", getOverview),
   defineRoute("GET", "/api/analytics/cost", getCost),
   defineRoute("GET", "/api/analytics/spans", getSpanDistribution),
@@ -610,138 +618,97 @@ const matchRoute = (
   return null
 }
 
-// ── Kernel facade proxy ──
-//
-// For /api/* paths the Worker doesn't handle locally, forward to the kernel
-// HTTP API at KERNEL_URL. Cloudflare edge can't reach localhost, so deployments
-// must point KERNEL_URL at a publicly-reachable kernel (tunnel or hosted).
-const proxyToKernel = async (
-  request: Request,
-  kernelUrl: string,
-  url: URL,
-): Promise<Response> => {
-  const target = new URL(url.pathname + url.search, kernelUrl)
-  const upstream = await fetch(target.toString(), {
-    method: request.method,
-    headers: request.headers,
-    body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body,
-  } as RequestInit)
-  const headers = new Headers(upstream.headers)
-  headers.set("Access-Control-Allow-Origin", "*")
-  return new Response(upstream.body, {
-    status: upstream.status,
-    statusText: upstream.statusText,
-    headers,
-  })
-}
-
 // ── Main fetch handler ──
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url)
+const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"])
 
-    // API routes
-    if (url.pathname.startsWith("/api/")) {
-      // CORS preflight
-      if (request.method === "OPTIONS") {
-        return new Response(null, {
-          status: 204,
-          headers: {
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-            "Access-Control-Allow-Headers": "Content-Type, Authorization",
-          },
-        })
+/**
+ * The Access cookie rides along on cross-site requests, so a state-changing
+ * request must come from this origin. Browsers always send `Origin` on
+ * cross-origin POST/PUT/PATCH/DELETE and `Sec-Fetch-Site` on every request.
+ */
+const isCrossSite = (request: Request, url: URL): boolean => {
+  if (!UNSAFE_METHODS.has(request.method)) return false
+  const site = request.headers.get("Sec-Fetch-Site")
+  if (site && site !== "same-origin" && site !== "none") return true
+  const origin = request.headers.get("Origin")
+  return origin !== null && origin !== url.origin
+}
+
+const handleApi = async (request: Request, env: Env, url: URL): Promise<Response> => {
+  if (isCrossSite(request, url)) return errorResponse("cross-site request refused", 403)
+
+  // Kernel-owned reads with a D1-free fallback.
+  if (request.method === "GET") {
+    const acc = url.pathname.match(/^\/api\/board\/issues\/([^/]+)\/acceptance$/)
+    if (acc) return proxyAcceptanceRollup(acc[1], env)
+    if (url.pathname === "/api/inbox/stats") return proxyInboxStats(env)
+  }
+
+  // Allowlisted kernel routes. Checked before the D1 table so that
+  // /api/sessions/stream reaches the kernel instead of matching
+  // /api/sessions/:id, and narrowed analytics rollups skip the D1 mirror.
+  const target = kernelTarget(env)
+  const kernelRoute = target ? matchKernelRoute(request.method, url) : null
+  if (target && kernelRoute) return forwardToKernel(request, url, kernelRoute, target)
+
+  const effect = matchRoute(request, url.pathname)
+  if (!effect) return errorResponse("Not found", 404)
+
+  // Provide D1Client + KernelConfig and run the Effect
+  const d1 = makeD1Client(env.DB)
+  return Effect.runPromise(
+    effect.pipe(
+      Effect.provideService(D1Client, d1),
+      Effect.provideService(KernelConfig, { target }),
+      Effect.catchTag("D1Error", (e) =>
+        Effect.succeed(errorResponse(e.message, 500)),
+      ),
+    ),
+  )
+}
+
+/** The Worker, with its Access verifier injectable for tests. */
+export const makeWorker = (deps: { readonly access: AccessVerifier }) =>
+  ({
+    async fetch(request: Request, env: Env): Promise<Response> {
+      const url = new URL(request.url)
+
+      if (url.pathname.startsWith("/api/")) {
+        const decision = await deps.access.authorize(request, env)
+        if (!decision.ok) return unauthorizedResponse()
+        return handleApi(request, env, url)
       }
 
-      // Kernel-proxy routes (kernel is source of truth) — handle before the
-      // D1-backed matchRoute so we don't fall through to "not found".
-      if (request.method === "GET") {
-        const acc = url.pathname.match(
-          /^\/api\/board\/issues\/([^/]+)\/acceptance$/,
-        )
-        if (acc) return proxyAcceptanceRollup(acc[1], env)
-        if (url.pathname === "/api/inbox/stats") return proxyInboxStats(env)
+      // Static assets
+      const assetResponse = await env.ASSETS.fetch(request)
+      if (assetResponse.status !== 404) return assetResponse
 
-        // Analytics rollups: when the operator narrows by `?kind=`, the
-        // D1 mirror can't satisfy the request — those tables are
-        // population-wide rollups (cost_by_model/agent, span_dist) and
-        // don't carry `created_by`. Forward to the kernel so the
-        // kind-filtered totals from `analytics_kind_filter.rs` flow
-        // through. Without `?kind` (the default), fall through to the
-        // D1 path so the dashboard keeps working when the kernel is
-        // unreachable. See gctrl-analytics §M3 follow-up.
-        const isKindFilteredRollup =
-          (url.pathname === "/api/analytics" ||
-            url.pathname === "/api/analytics/cost" ||
-            url.pathname === "/api/analytics/spans") &&
-          (url.searchParams.get("kind") === "internal" ||
-            url.searchParams.get("kind") === "external" ||
-            url.searchParams.has("created_by"))
-        if (isKindFilteredRollup && env.KERNEL_URL) {
-          try {
-            return await proxyToKernel(request, env.KERNEL_URL, url)
-          } catch (e) {
-            const msg = e instanceof Error ? e.message : String(e)
-            return errorResponse(`Kernel unreachable: ${msg}`, 502)
-          }
-        }
+      // SPA fallback (defense-in-depth). In production wrangler.toml sets
+      // `not_found_handling = "single-page-application"` on [assets], so the
+      // ASSETS binding above already returns index.html (200) for unmatched
+      // paths — that layer wins and this block rarely fires there. It still
+      // covers local/miniflare contexts where that config may differ or be
+      // absent. The /assets/ guard below keeps this Worker-level fallback from
+      // rewriting a missing hashed asset to the app shell; in production the
+      // assets layer already decides /assets/ resolution before we run.
+      if (!url.pathname.startsWith("/assets/")) {
+        return env.ASSETS.fetch(new Request(new URL("/", request.url), request))
       }
 
-      const effect = matchRoute(request, url.pathname)
-      if (!effect) {
-        if (env.KERNEL_URL) {
-          try {
-            return await proxyToKernel(request, env.KERNEL_URL, url)
-          } catch (e) {
-            const msg = e instanceof Error ? e.message : String(e)
-            return errorResponse(`Kernel unreachable: ${msg}`, 502)
-          }
-        }
-        return errorResponse("Not found", 404)
-      }
+      return assetResponse
+    },
 
-      // Provide D1Client + KernelConfig and run the Effect
-      const d1 = makeD1Client(env.DB)
-      return Effect.runPromise(
-        effect.pipe(
-          Effect.provideService(D1Client, d1),
-          Effect.provideService(KernelConfig, { kernelUrl: env.KERNEL_URL }),
-          Effect.catchTag("D1Error", (e) =>
-            Effect.succeed(errorResponse(e.message, 500)),
-          ),
-        ),
-      )
-    }
+    /**
+     * Scheduled handler — pulls analytics from the kernel into D1 on every cron
+     * tick. Configured in wrangler.toml under [triggers]. No-op unless both
+     * KERNEL_URL and KERNEL_API_TOKEN are set.
+     */
+    async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+      const target = kernelTarget(env)
+      if (!target) return
+      ctx.waitUntil(syncFromKernel(env.DB, makeKernelClient(target)))
+    },
+  }) satisfies ExportedHandler<Env>
 
-    // Static assets
-    const assetResponse = await env.ASSETS.fetch(request)
-    if (assetResponse.status !== 404) return assetResponse
-
-    // SPA fallback (defense-in-depth). In production wrangler.toml sets
-    // `not_found_handling = "single-page-application"` on [assets], so the
-    // ASSETS binding above already returns index.html (200) for unmatched
-    // paths — that layer wins and this block rarely fires there. It still
-    // covers local/miniflare contexts where that config may differ or be
-    // absent. The /assets/ guard below keeps this Worker-level fallback from
-    // rewriting a missing hashed asset to the app shell; in production the
-    // assets layer already decides /assets/ resolution before we run.
-    if (!url.pathname.startsWith("/assets/")) {
-      return env.ASSETS.fetch(new Request(new URL("/", request.url), request))
-    }
-
-    return assetResponse
-  },
-
-  /**
-   * Scheduled handler — pulls analytics from KERNEL_URL into D1 on every cron
-   * tick. Configured in wrangler.toml under [triggers]. No-op when KERNEL_URL
-   * isn't set (e.g. preview without a kernel target).
-   */
-  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    if (!env.KERNEL_URL) return
-    const kernel = makeKernelClient(env.KERNEL_URL)
-    ctx.waitUntil(syncFromKernel(env.DB, kernel))
-  },
-} satisfies ExportedHandler<Env>
+export default makeWorker({ access: makeAccessVerifier() })
