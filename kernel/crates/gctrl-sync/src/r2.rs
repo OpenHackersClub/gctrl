@@ -316,12 +316,12 @@ mod tests {
     fn signed_headers_have_aws4_prefix() {
         let client = R2Client::new(
             "https://abc.r2.cloudflarestorage.com",
-            "gctrl-vault",
+            "example-bucket",
             "AKIATEST",
             "secret-key-test",
         );
         let h = client
-            .signed_headers("PUT", "https://abc.r2.cloudflarestorage.com/gctrl-vault/x.md", &sha256_hex(b"hi"))
+            .signed_headers("PUT", "https://abc.r2.cloudflarestorage.com/example-bucket/x.md", &sha256_hex(b"hi"))
             .expect("sign");
         assert!(h.authorization.starts_with("AWS4-HMAC-SHA256 "));
         assert!(h.authorization.contains("Credential=AKIATEST/"));
