@@ -5,6 +5,8 @@ on:
   push:
     branches: [main]
 
+permissions: {}
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -28,12 +30,18 @@ jobs:
     name: Detect changes
     runs-on: ubuntu-24.04
     timeout-minutes: 2
+    # paths-filter lists a PR's files through the API.
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       code: ${{ steps.filter.outputs.code }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
         id: filter
         with:
           predicate-quantifier: every
@@ -53,8 +61,12 @@ jobs:
     timeout-minutes: 30
     needs: changes
     if: needs.changes.outputs.code == 'true'
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       # ubuntu-24.04 runners ship with ~14 GiB free; the Rust cache + target
       # dir for this workspace approaches that even with line-tables-only
@@ -67,20 +79,22 @@ jobs:
           df -h /
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
 
       # mold is 5-10× faster than GNU ld for the workspace's many test
       # binaries; the action installs in <2s and is a no-op on cache hits.
       - name: Install mold linker
-        uses: rui314/setup-mold@v1
+        uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: kernel
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-nextest
 
@@ -98,11 +112,44 @@ jobs:
 
       # Upload the built kernel binary for the Playwright job
       - name: Upload kernel binary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gctrl-kernel
           path: target/debug/gctrld
           retention-days: 1
+
+  # ──────────────────────────────────────────────
+  # Rust dependency policy — advisories, bans and sources for the kernel
+  # workspace (deny.toml) and the desktop app (apps/gctrl-desktop/native)
+  # ──────────────────────────────────────────────
+  deny:
+    name: Rust dependencies (cargo deny)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-deny
+
+      - name: Kernel workspace
+        run: cargo deny --locked check advisories bans sources
+
+      # cargo-deny only reads metadata, so the runner's stable toolchain
+      # stands in for the app's pinned one.
+      - name: Desktop app
+        working-directory: apps/gctrl-desktop/native
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: cargo deny --locked check
 
   # ──────────────────────────────────────────────
   # TypeScript + hooks — offloaded to FlareDispatch
@@ -129,6 +176,8 @@ jobs:
     timeout-minutes: 5
     needs: changes
     if: needs.changes.outputs.code == 'true'
+    # The dispatch authenticates with FLAREDISPATCH_HMAC, not the job token.
+    permissions: {}
     steps:
       - name: FlareDispatch not configured — skipping
         if: vars.FLAREDISPATCH_ENDPOINT == ''
@@ -154,7 +203,7 @@ jobs:
             {
               "repo": "${{ github.event.pull_request.head.repo.full_name || github.repository }}",
               "sha": "${{ github.event.pull_request.head.sha || github.sha }}",
-              "command": "apt-get update -q && apt-get install -y -q shellcheck bats && shellcheck shell/hooks/*.sh && bats shell/hooks/test/ && pnpm install --no-frozen-lockfile && pnpm exec biome lint shell/*/src/ apps/*/src/ && cd shell/gctrl-shell && pnpm test && cd ../../apps/gctrl-board && pnpm test && pnpm build:web && pnpm test:workers",
+              "command": "apt-get update -q && apt-get install -y -q shellcheck bats && shellcheck shell/hooks/*.sh && bats shell/hooks/test/ && pnpm install --frozen-lockfile && pnpm exec biome lint shell/*/src/ apps/*/src/ && cd shell/gctrl-shell && pnpm test && cd ../../apps/gctrl-board && pnpm test && pnpm build:web && pnpm test:workers",
               "timeoutSec": 1500
             }
           mode: fire-and-forget
@@ -168,8 +217,12 @@ jobs:
     timeout-minutes: 20
     needs: [changes, rust]
     if: needs.changes.outputs.code == 'true'
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js + pnpm
         uses: ./.github/actions/setup-node
@@ -181,7 +234,7 @@ jobs:
       # so a hang costs 4 minutes, not the whole job.
       - name: Cache Playwright browsers
         id: playwright-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -203,7 +256,7 @@ jobs:
         working-directory: apps/gctrl-board
 
       - name: Download kernel binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: gctrl-kernel
           path: target/debug/
@@ -221,7 +274,7 @@ jobs:
           GCTRL_KERNEL_BIN: ${{ github.workspace }}/target/debug/gctrld
 
       - name: Upload Playwright report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:
           name: playwright-report
