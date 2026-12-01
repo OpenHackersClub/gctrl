@@ -5,7 +5,7 @@ use super::lanes::{
     Column, Lane, LaneLink, LinkKind, card_goal, card_headline, card_progress, format_usage,
     lane_summary,
 };
-use super::{AgentsView, BoardStatus, DraggedRun, VIRTUAL_LANE_RUNS};
+use super::{AgentsView, BoardStatus, VIRTUAL_LANE_RUNS};
 use crate::kernel::api::agents::{AgentRun, Harness};
 use crate::ui::{self, hue, time};
 use chrono::{DateTime, Utc};
@@ -17,9 +17,9 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AnyElement, AppContext as _, Context, Div, FontWeight, Hsla, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb, uniform_list,
+    Anchor, AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, px, rgb, uniform_list,
 };
 use std::ops::Range;
 
@@ -82,20 +82,6 @@ fn status_chip(status: &str) -> Option<Hsla> {
 
 fn small_text(size: f32) -> Div {
     div().text_size(px(size))
-}
-
-impl Render for DraggedRun {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .text_xs()
-            .bg(hue::zinc(800))
-            .border_1()
-            .border_color(hue::emerald().opacity(0.6))
-            .text_color(hue::zinc(100))
-            .child(self.headline.clone())
-    }
 }
 
 impl AgentsView {
@@ -292,7 +278,6 @@ impl AgentsView {
                 let accent = column_accent(c);
                 self.column_width(c)
                     .id(SharedString::from(format!("agents-column-{}", c.index())))
-                    .when(c == Column::Done, |this| self.done_drop_target(this, cx))
                     .child(
                         h_flex()
                             .gap_2()
@@ -329,7 +314,6 @@ impl AgentsView {
                                 )
                             }),
                     )
-                    .test_support()
             }),
         );
 
@@ -354,15 +338,6 @@ impl AgentsView {
             .child(header)
             .child(body)
             .into_any_element()
-    }
-
-    fn done_drop_target<E: InteractiveElement>(&self, el: E, cx: &mut Context<Self>) -> E {
-        el.drag_over::<DraggedRun>(|s, _, _, _| s.bg(hue::emerald().opacity(0.08)))
-            .on_drop(
-                cx.listener(|this, d: &DraggedRun, window, cx| {
-                    this.drop_on_done(&d.id, window, cx)
-                }),
-            )
     }
 
     fn render_lane(&self, lane: &Lane, now: DateTime<Utc>, cx: &mut Context<Self>) -> AnyElement {
@@ -457,14 +432,7 @@ impl AgentsView {
                                 .map(|run| self.render_card(run, c, now, cx)),
                         )
                     };
-                    if c == Column::Done {
-                        let id = SharedString::from(format!("agents-done-{}", lane.project_key));
-                        self.done_drop_target(base.id(id), cx)
-                            .test_support()
-                            .into_any_element()
-                    } else {
-                        base.into_any_element()
-                    }
+                    base.into_any_element()
                 }));
             section = section.child(row);
         }
@@ -820,10 +788,6 @@ impl AgentsView {
             });
 
         let click_id = run.id.clone();
-        let drag = DraggedRun {
-            id: run.id.clone(),
-            headline: headline.into(),
-        };
         let ring = selected || inspected;
         h_flex()
             .id(SharedString::from(format!("agent-card-{}", run.id)))
@@ -847,7 +811,6 @@ impl AgentsView {
                     this.inspect(&click_id, window, cx)
                 }
             }))
-            .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
             .child(div().w(px(2.)).flex_none().bg(card_accent(column)))
             .child(
                 v_flex()

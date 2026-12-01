@@ -362,7 +362,6 @@ pub fn format_usage(run: &AgentRun) -> Option<String> {
 pub enum ToastKind {
     Success,
     Error,
-    Info,
 }
 
 /// A toast's copy and kind.
@@ -386,10 +385,6 @@ impl Toast {
 
     pub fn error(message: impl Into<String>) -> Self {
         Self::new(message, ToastKind::Error)
-    }
-
-    pub fn info(message: impl Into<String>) -> Self {
-        Self::new(message, ToastKind::Info)
     }
 }
 

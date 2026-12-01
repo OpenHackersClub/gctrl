@@ -1,5 +1,5 @@
 //! View tests with `FakeKernel`: empty, loaded and error states, polling,
-//! open, approve, gather, drag to Done, the project filter and the
+//! open, approve, gather, the project filter and the
 //! virtualized lane. The three pane cases port `pages/AgentsPage.test.tsx`.
 
 use super::lanes::{Column, ToastKind, handoff_key};
@@ -635,26 +635,6 @@ fn spaces_unavailable_leaves_this_space(cx: &mut TestAppContext) {
     assert_eq!(cx.read(|cx| d.read(cx).target()), None);
 }
 
-// ── Drag to Done ──
-
-#[gpui_kit::test]
-fn dropping_a_card_on_done_sends_no_request(cx: &mut TestAppContext) {
-    let (fake, window, view) = loaded(cx, vec![run("codex:a", "api", live_idle)]);
-    let before = fake.sent().len();
-    with_view(cx, window, &view, |v, w, cx| {
-        v.drop_on_done("codex:a", w, cx)
-    });
-    cx.run_until_parked();
-    assert!(
-        fake.sent()[before..]
-            .iter()
-            .all(|r| r.method == Method::Get)
-    );
-    let (kind, text) = toast(cx, &view).unwrap();
-    assert_eq!(kind, ToastKind::Info);
-    assert!(text.contains("#241"));
-}
-
 // ── Project filter ──
 
 #[gpui_kit::test]
@@ -857,32 +837,6 @@ fn select_mode_clicks_toggle_cards_and_feed_the_gather_dialog(cx: &mut TestAppCo
         Some(serde_json::json!({"ids": ["codex:a"], "close_old": true}))
     );
     assert!(read(cx, &view, |v| !v.selecting));
-}
-
-#[gpui_kit::test]
-fn dragging_a_card_onto_done_sends_no_request(cx: &mut TestAppContext) {
-    let (fake, window, view) = loaded(cx, vec![run("codex:a", "api", live_idle)]);
-    let before = fake.sent().len();
-    cx.update_window(window.into(), |_, window, cx| {
-        window.drag_to(
-            gpui_kit::ElementId::Name("agent-card-codex:a".into()),
-            gpui_kit::ElementId::Name("agents-done-api".into()),
-            cx,
-        )
-    })
-    .unwrap();
-    cx.run_until_parked();
-    assert!(
-        fake.sent()[before..]
-            .iter()
-            .all(|r| r.method == Method::Get)
-    );
-    assert_eq!(toast(cx, &view).map(|t| t.0), Some(ToastKind::Info));
-    assert_eq!(
-        read(cx, &view, |v| v.inspected.clone()),
-        None,
-        "a drag is not a click"
-    );
 }
 
 #[gpui_kit::test]

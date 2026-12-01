@@ -36,7 +36,7 @@ use gpui_kit::{
     ParentElement as _, Render, SharedString, Task, WeakEntity, Window, px,
 };
 use lanes::{
-    Column, GatherStage, Lane, ProjectOption, Toast, ToastKind, build_lanes, gather_error_message,
+    GatherStage, Lane, ProjectOption, Toast, ToastKind, build_lanes, gather_error_message,
     gather_result_message, needs_you_session_ids, open_error_message, open_result_message,
     project_options,
 };
@@ -90,13 +90,6 @@ pub enum BoardStatus {
     Empty(String),
     /// Data with this many visible lanes.
     Lanes(usize),
-}
-
-/// A card being dragged, and its drag preview.
-#[derive(Debug, Clone)]
-pub struct DraggedRun {
-    pub id: String,
-    pub headline: SharedString,
 }
 
 pub struct AgentsView {
@@ -559,30 +552,12 @@ impl AgentsView {
         .detach();
     }
 
-    // ── Drag to Done ──
-
-    /// A card dropped on Done. The kernel has no route that marks a run done
-    /// (Done is `archived`, read from the harness store), so the drop sends
-    /// nothing and says so.
-    pub fn drop_on_done(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(run) = self.run(id) else { return };
-        if lanes::column_for(run, &self.needs_you) == Column::Done {
-            return;
-        }
-        self.toast(
-            Toast::info("Moving a run to Done needs the kernel's Done overlay (#241)"),
-            window,
-            cx,
-        );
-    }
-
     // ── Toasts ──
 
     fn toast(&mut self, t: Toast, window: &mut Window, cx: &mut App) {
         match t.kind {
             ToastKind::Success => toast::success(window, cx, t.message.clone()),
             ToastKind::Error => toast::error(window, cx, t.message.clone()),
-            ToastKind::Info => toast::info(window, cx, t.message.clone()),
         }
         self.last_toast = Some(t);
     }
@@ -594,7 +569,6 @@ impl AgentsView {
             .update(cx, |_, window, cx| match shown.kind {
                 ToastKind::Success => toast::success(window, cx, shown.message),
                 ToastKind::Error => toast::error(window, cx, shown.message),
-                ToastKind::Info => toast::info(window, cx, shown.message),
             })
             .ok();
         self.last_toast = Some(t);
