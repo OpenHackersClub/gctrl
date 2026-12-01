@@ -1,0 +1,60 @@
+[
+  {
+    "body": null,
+    "context": {
+      "agent_name": "claude-code",
+      "project_key": "web",
+      "session_id": "0b7e2c1a-5d3f-4a8e-9c61-2f4d8a7b3e10",
+      "terminal": {
+        "app": "iterm2",
+        "bundle_id": "com.googlecode.iterm2"
+      }
+    },
+    "created_at": "2026-12-01T08:13:31.354387+00:00",
+    "duplicate_count": 0,
+    "expires_at": "2026-12-01T09:13:31Z",
+    "id": "00000000-0000-4000-8000-000000000001",
+    "kind": "permission_request",
+    "payload": {
+      "cwd": "/Users/me/workspaces/acme/web",
+      "hook_event": "Notification"
+    },
+    "requires_action": true,
+    "snoozed_until": null,
+    "source": "agent",
+    "status": "pending",
+    "thread_id": "00000000-0000-4000-9000-000000000001",
+    "title": "Claude needs your permission",
+    "updated_at": "2026-12-01T08:13:31.354387+00:00",
+    "urgency": "high"
+  },
+  {
+    "body": null,
+    "context": {
+      "agent_name": "claude-code",
+      "project_key": "web",
+      "session_id": "5d2c8f1e-3a6b-4c9d-8e7f-1a2b3c4d5e6f",
+      "terminal": {
+        "app": "iterm2",
+        "bundle_id": "com.googlecode.iterm2"
+      }
+    },
+    "created_at": "2026-12-01T08:13:24.962529+00:00",
+    "duplicate_count": 0,
+    "expires_at": null,
+    "id": "00000000-0000-4000-8000-000000000002",
+    "kind": "agent_question",
+    "payload": {
+      "cwd": "/Users/me/workspaces/acme/web",
+      "hook_event": "PreToolUse"
+    },
+    "requires_action": true,
+    "snoozed_until": null,
+    "source": "agent",
+    "status": "pending",
+    "thread_id": "00000000-0000-4000-9000-000000000002",
+    "title": "Agent has a question",
+    "updated_at": "2026-12-01T08:13:24.962529+00:00",
+    "urgency": "medium"
+  }
+]

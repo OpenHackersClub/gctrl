@@ -1,0 +1,22 @@
+[
+  {
+    "id": 5,
+    "display_id": 0,
+    "display_uuid": "00000000-0000-4000-A000-000000000001",
+    "index": 1,
+    "kind": "user",
+    "name": null,
+    "system_label": "Desktop 1",
+    "is_current": true
+  },
+  {
+    "id": 7,
+    "display_id": 0,
+    "display_uuid": "00000000-0000-4000-A000-000000000001",
+    "index": 2,
+    "kind": "user",
+    "name": "Focus",
+    "system_label": "Desktop 2",
+    "is_current": false
+  }
+]

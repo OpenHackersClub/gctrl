@@ -1,7 +1,7 @@
 # gctrl Desktop on GPUI
 
-> [!info] Status: Planned
-> Decision record: [adr-desktop-gpui.md](adr-desktop-gpui.md). Slices: [ROADMAP § Desktop on GPUI](../../gctrl/ROADMAP.md#desktop-on-gpui--planned). Until the cutover slice merges, the shipping app is the Electron build in [gctrl-desktop.md](gctrl-desktop.md).
+> [!info] Status: Implemented; the Electron sources leave the repo with the cutover slice ([#258](https://github.com/OpenHackersClub/gctrl/issues/258))
+> Decision record: [adr-desktop-gpui.md](adr-desktop-gpui.md). Slices: [ROADMAP § Desktop on GPUI](../../gctrl/ROADMAP.md#desktop-on-gpui--in-progress). The Electron build it replaces is described in [gctrl-desktop.md](gctrl-desktop.md).
 
 gctrl Desktop is a native macOS app written in Rust on [GPUI](https://www.gpui.rs/). It renders every desktop view with GPUI elements, owns the menu-bar status item and the `gctrl://` URL scheme, and supervises the kernel sidecar. It contains no browser engine and no JavaScript runtime. Implementation detail lives in [desktop-gpui.md](../../implementation/apps/desktop-gpui.md).
 
@@ -80,7 +80,8 @@ Every route the board SPA serves on the desktop has a native view, except the de
 | --- | --- | --- | --- |
 | `/`, `/projects/:key` | Issue board: project selector, kanban columns, drag between columns, issue detail panel, create issue, dispatch | `projects.*`, `issues.*`, `team.recommend`, `team.render` | On mutation |
 | `/projects/:key/gantt` | Gantt: time axis, swimlanes, drag a bar to reschedule, unscheduled tray | `gantt.project`, `issues.schedule` | On mutation |
-| `/agents` | Agents board: project lanes × state columns, filters, open or resume, gather into a Space, session-map pane with hand-off approval, drag to Done | `agents.*` | Poll every 5 s |
+| `/agents` | Agents board: project lanes × state columns, filters, open or resume, gather into a Space, session-map pane with hand-off approval; drag to Done arrives with the Done overlay ([#241](https://github.com/OpenHackersClub/gctrl/issues/241)) | `agents.*` | Poll every 5 s |
+| `/agents/new` | New agent: pick a project and a harness, type the first prompt, start it in a new iTerm2 window | `agents.projects`, `agents.start` | On open |
 | `/analytics/:tab` | Overview, Sessions (list, prompts, span tree, live stream), Usage (network), Evals, Contributions | `analytics.*`, `sessions.*`, `net.*`, `contributions.list` | On open; Sessions streams over SSE |
 | `/schedule`, `/schedule/:name[/runs/:id]` | KPI strip, routine cards with sparklines, run history, run now, enable and disable | `schedules.*` | Poll every 30 s |
 | `/settings/macos-spaces` | Accessibility permission, capability rows, Space names, switch | `macos.*` | Poll every 5 s |
@@ -92,9 +93,9 @@ Every route the board SPA serves on the desktop has a native view, except the de
 | --- | --- |
 | Status item | Menu-bar item with the prevent-sleep menu: Keep Mac awake, Awake for 1 hour, Awake for 4 hours, Open gctrl, Quit gctrl. It reads and sets `GET`/`POST /api/macos/power`. When the kernel reports `supported: false`, the app holds its own power assertion and the menu shows that it is in fallback mode. |
 | `gctrl://` scheme | The app registers the scheme in `Info.plist`. It accepts only the URL shapes in `apps/gctrl-desktop/src/main/url-handler.ts`; it forwards focus URLs to `POST /api/comm/focus` and opens inbox URLs at `/agents`. It drops every other URL. |
-| Login Item | Registers once per install through `SMAppService`. If the operator removes it in System Settings, the app does not register it again. |
-| Vault | If `GCTRL_BOARD_DIR` is unset and no vault choice is stored, the first launch shows a folder picker and stores the choice in `~/Library/Application Support/gctrl/vault-config.json`, the file the Electron build uses. |
-| Updates | Checks the feed at launch and every 4 h; dev builds never check. |
+| Login Item | Registers once per install through `SMAppService`, only from an Applications folder. If the operator removes it in System Settings, the app does not register it again. |
+| Vault | When the app spawns the bundled kernel and neither `GCTRL_BOARD_DIR` nor a stored choice names a vault, it shows a folder picker and stores the choice in `~/Library/Application Support/gctrl-desktop/vault-config.json`, the file the Electron build uses. |
+| Updates | Checks a feed of signed `.zip` releases at launch and every 4 h, and installs a verified release from the same signer after the app quits; dev builds never check. |
 
 ## Runtime Modes
 

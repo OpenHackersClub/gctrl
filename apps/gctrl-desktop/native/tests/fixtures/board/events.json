@@ -1,0 +1,41 @@
+[
+  {
+    "actor_id": "web-user",
+    "actor_name": "Web UI",
+    "actor_type": "human",
+    "data": {
+      "from": "backlog",
+      "to": "todo"
+    },
+    "event_type": "status_changed",
+    "id": "eaddb155-2419-4073-8ea0-74d817df22c1",
+    "issue_id": "SMP-1",
+    "timestamp": "2026-12-01T08:52:11.390080Z"
+  },
+  {
+    "actor_id": "web-user",
+    "actor_name": "Web UI",
+    "actor_type": "human",
+    "data": {
+      "from": "todo",
+      "to": "in_progress"
+    },
+    "event_type": "status_changed",
+    "id": "73e8a0d0-d465-4e9d-b717-fbdf34fe71d4",
+    "issue_id": "SMP-1",
+    "timestamp": "2026-12-01T08:52:11.410072Z"
+  },
+  {
+    "actor_id": "web-user",
+    "actor_name": "Web UI",
+    "actor_type": "human",
+    "data": {
+      "due_date": "2026-12-05",
+      "start_date": "2026-12-01"
+    },
+    "event_type": "scheduled",
+    "id": "f94c5c88-e73b-4b80-99ab-599531d812f8",
+    "issue_id": "SMP-1",
+    "timestamp": "2026-12-01T08:52:11.471319Z"
+  }
+]

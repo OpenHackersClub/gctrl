@@ -1,0 +1,47 @@
+[
+  {
+    "agent_name": "agent-alpha",
+    "created_by": "otel_ingest",
+    "device_id": "local",
+    "ended_at": null,
+    "id": "ses_example_a",
+    "kind": "llm",
+    "project_id": null,
+    "started_at": "2026-09-30T14:16:39.090478Z",
+    "status": "Active",
+    "total_cost_usd": 0.0,
+    "total_input_tokens": 33,
+    "total_output_tokens": 3,
+    "workspace_id": "default"
+  },
+  {
+    "agent_name": "agent-beta",
+    "created_by": "otel_ingest",
+    "device_id": "local",
+    "ended_at": null,
+    "id": "ses_example_b",
+    "kind": "llm",
+    "project_id": null,
+    "started_at": "2026-08-29T16:55:07.636038Z",
+    "status": "Active",
+    "total_cost_usd": 0.0,
+    "total_input_tokens": 192096,
+    "total_output_tokens": 4468,
+    "workspace_id": "default"
+  },
+  {
+    "agent_name": "agent-beta",
+    "created_by": "otel_ingest",
+    "device_id": "local",
+    "ended_at": null,
+    "id": "ses_example_c",
+    "kind": "llm",
+    "project_id": null,
+    "started_at": "2026-08-07T20:08:13.950272Z",
+    "status": "Active",
+    "total_cost_usd": 0.0,
+    "total_input_tokens": 17366,
+    "total_output_tokens": 192,
+    "workspace_id": "default"
+  }
+]

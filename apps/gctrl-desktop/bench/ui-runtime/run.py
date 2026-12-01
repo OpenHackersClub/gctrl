@@ -45,6 +45,8 @@ DIOXUS_DESKTOP = HERE / "dioxus/target/desktop/release/dioxus-bench"
 DIOXUS_NATIVE = HERE / "dioxus/target/native/release/dioxus-bench"
 WEBVIEW_TARGETS = {"dioxus-desktop"}
 GCTRL_APP = Path("/Applications/gctrl.app/Contents/MacOS/gctrl")
+# The GPUI app built with `--features bench` (desktop-gpui.md § Performance Budgets).
+GCTRL_GPUI = Path(os.environ.get("GCTRL_GPUI_BIN", HERE.parent.parent / "native/target/release/gctrl"))
 SETTLE_S = 5
 IDLE_S = 20
 
@@ -109,6 +111,8 @@ def command(target: str, fixture_dir: Path, updates: int, virtual: bool, close: 
         return [str(DIOXUS_NATIVE), *flag, str(fixture_dir / "fixture.json")]
     if target == "gctrl-app":
         return [str(GCTRL_APP)]
+    if target == "gctrl-gpui":
+        return [str(GCTRL_GPUI), "--route", "/agents", *flag, "--bench-fixture", str(fixture_dir / "fixture.json")]
     raise SystemExit(f"unknown target {target}")
 
 

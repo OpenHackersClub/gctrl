@@ -1,0 +1,40 @@
+{
+  "scores": [],
+  "session": {
+    "agent_name": "agent-alpha",
+    "id": "ses_example_a",
+    "started_at": "2026-09-30T14:16:39.090478+00:00",
+    "status": "active",
+    "total_cost_usd": 0.0,
+    "total_input_tokens": 33,
+    "total_output_tokens": 3
+  },
+  "span_count": 2,
+  "spans": [
+    {
+      "children": [],
+      "cost_usd": 0.0,
+      "duration_ms": 113,
+      "input_tokens": 11,
+      "model": "google/gemma-4-31b",
+      "operation": "llm.chat.completions",
+      "output_tokens": 1,
+      "span_id": "0000000000000001",
+      "status": "ok",
+      "type": "generation"
+    },
+    {
+      "children": [],
+      "cost_usd": 0.0,
+      "duration_ms": 37,
+      "input_tokens": 11,
+      "model": "google/gemma-4-31b",
+      "operation": "llm.chat.completions",
+      "output_tokens": 1,
+      "span_id": "0000000000000002",
+      "status": "ok",
+      "type": "generation"
+    }
+  ],
+  "tags": []
+}

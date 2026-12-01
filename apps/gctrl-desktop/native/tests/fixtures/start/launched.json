@@ -1,0 +1,5 @@
+{
+  "action": "launched",
+  "detail": "iTerm2",
+  "command": "cd '/Users/me/workspaces/alpha' && claude -- \"$(command cat '/Users/me/Library/Application Support/gctrl/agent-prompts/prompt-x.txt')\""
+}

@@ -11,6 +11,7 @@ Cold start, memory, idle CPU and refresh latency of the same agents-board screen
 | `egui-min` | `egui/`: one eframe window (wgpu renderer), the same lanes and cards as egui widgets |
 | `dioxus-desktop` | `dioxus/` built with `--features desktop`: Dioxus components in a WKWebView, the same markup and CSS as the Electron page. Memory includes the WebKit processes launchd starts after launch (`com.apple.WebKit.*`). |
 | `dioxus-native` | `dioxus/` built with `--features native`: the same components on the Blitz renderer. It has no paint hook, so `READY` marks the first commit. |
+| `gctrl-gpui` | The GPUI app's agents view built with `--features bench` (`native/target/release/gctrl`, or `GCTRL_GPUI_BIN`), reading the fixture with `--bench-fixture` |
 | `gctrl-app` | `/Applications/gctrl.app` as installed, on its default route. It has no paint hook, so only `window_ms` and the resource metrics apply. |
 
 Every minimal target reads a synthetic fixture from `fixture.py`: N runs over 8 projects and 5 state columns. No kernel is involved.
@@ -48,6 +49,7 @@ python3 run.py --target electron-min --n 500 --runs 5 --out results/electron-min
 python3 run.py --target gpui-min     --n 500 --runs 5 --out results/gpui-min-n500.json
 python3 run.py --target gpui-min --virtual --n 5000 --runs 3 --updates 20 --out results/gpui-min-virtual-n5000-updates.json
 python3 run.py --target electron-min --n 500 --runs 3 --close --out results/electron-min-n500-closed.json
+python3 run.py --target gctrl-gpui   --n 500 --runs 5 --out results/gctrl-gpui-n500.json   # cargo build --release --features bench in native/
 python3 run.py --target gctrl-app    --runs 3 --out results/gctrl-app.json   # quit gctrl.app first
 ```
 
