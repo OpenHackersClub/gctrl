@@ -6,7 +6,7 @@
 use super::route::Route;
 use super::workspace::{Workspace, new_window_view};
 use gpui_kit::{
-    ActivationPolicy, AnyWindowHandle, App, Bounds, Entity, Global, TitlebarOptions, WindowBounds,
+    ActivationPolicy, AnyWindowHandle, App, AsyncApp, Bounds, Entity, Global, TitlebarOptions, WindowBounds,
     WindowId, WindowOptions, point, px, size,
 };
 
@@ -122,8 +122,27 @@ pub fn closed(id: WindowId, cx: &mut App) -> bool {
     let none_left = reg.handles.is_empty();
     if none_left {
         cx.set_activation_policy(ActivationPolicy::Accessory);
+        // The closed window's views drop at the end of this update; a second
+        // later, hand their freed pages back so the menu-bar app stays small.
+        cx.spawn(async |cx: &mut AsyncApp| {
+            cx.background_executor().timer(RELEASE_AFTER_CLOSE).await;
+            release_free_memory();
+        })
+        .detach();
     }
     none_left
+}
+
+const RELEASE_AFTER_CLOSE: std::time::Duration = std::time::Duration::from_secs(1);
+
+unsafe extern "C" {
+    fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+}
+
+/// Return every malloc zone's free pages to the system.
+pub fn release_free_memory() -> usize {
+    // SAFETY: a null zone means all zones; a goal of 0 releases as much as possible.
+    unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) }
 }
 
 /// Bring the most recent window forward, or open one at `/agents`.

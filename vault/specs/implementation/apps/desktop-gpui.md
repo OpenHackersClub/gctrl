@@ -197,15 +197,21 @@ The release build accepts `--bench-fixture <file.json>` when compiled with the `
 
 Each budget holds on the release build with a 500-run fixture, measured as the median of 5 cold starts on Apple silicon. Each sits 20–40 % above the minimal GPUI app's result in [adr-desktop-gpui.md § Benchmark](../../architecture/apps/adr-desktop-gpui.md#benchmark), to leave room for the real views. The launch and memory budgets stay below the minimal Electron app; the refresh and idle-CPU budgets do not, because Electron matches or beats GPUI on those.
 
-| Metric | Budget | Minimal GPUI app | Minimal Electron app |
-| --- | --- | --- | --- |
-| Launch to first painted agents board | ≤ 450 ms | 350 ms | 580 ms |
-| Memory, all app processes, window open, 5 s after paint | ≤ 100 MB | 72 MB | 140 MB |
-| Memory, window closed, 5 s after close | ≤ 70 MB | 54 MB | 89 MB |
-| Refresh of the whole board, p95 | ≤ 50 ms | 40 ms | 37 ms |
-| Idle CPU, window open, 20 s, no kernel traffic | ≤ 0.6 % of one core | 0.5 % | 0.2 % |
-| Idle CPU, window closed | ≤ 0.1 % of one core | 0.0 % | 0.0 % |
-| Process count | 1, plus the sidecar when spawned | 1 | 4 |
+| Metric | Budget | gctrl, measured | Minimal GPUI app | Minimal Electron app |
+| --- | --- | --- | --- | --- |
+| Launch to first painted agents board | ≤ 450 ms | 427 ms | 350 ms | 580 ms |
+| Memory, all app processes, window open, 5 s after paint | ≤ 100 MB | 55 MB | 72 MB | 140 MB |
+| Memory, window closed, 5 s after close | ≤ 70 MB | 55 MB | 54 MB | 89 MB |
+| Refresh of the whole board, p95 | ≤ 50 ms | 21 ms | 40 ms | 37 ms |
+| Idle CPU, window open, 20 s, no kernel traffic | ≤ 0.6 % of one core | 0.05 % | 0.5 % | 0.2 % |
+| Idle CPU, window closed | ≤ 0.1 % of one core | 0.0 % | 0.0 % | 0.0 % |
+| Process count | 1, plus the sidecar when spawned | 1 | 1 | 4 |
+
+The measured column is `run.py --target gctrl-gpui` on the release build with the `bench` feature (`bench/ui-runtime/results/gctrl-gpui-n500*.json`). Three things hold the numbers:
+
+1. The agents board renders its lanes through GPUI's `list`, which lays out only the lanes in view, so the first frame and the window's memory do not grow with the board.
+2. The theme names its UI and monospace families before `gpui_kit::init`, which keeps `gpui-component` from enumerating every installed font at launch.
+3. The status item is created after the first frame, and a second after the last window closes the app returns free malloc pages with `malloc_zone_pressure_relief`.
 
 ## Out of Scope
 

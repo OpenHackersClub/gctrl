@@ -33,7 +33,8 @@ use gather::GatherDialog;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
-    ParentElement as _, Render, SharedString, Task, WeakEntity, Window, px,
+    ListAlignment, ListState, ParentElement as _, Render, SharedString, Task, WeakEntity, Window,
+    px,
 };
 use lanes::{
     GatherStage, Lane, ProjectOption, Toast, ToastKind, build_lanes, gather_error_message,
@@ -125,6 +126,11 @@ pub struct AgentsView {
     gather_dialog: Option<WeakEntity<GatherDialog>>,
     last_toast: Option<Toast>,
     load: Option<Task<()>>,
+    /// The shown lanes as a lazily measured list: only lanes in view are
+    /// laid out, so a large board paints its first frame quickly.
+    lane_list: ListState,
+    /// The time the current frame renders at.
+    now: DateTime<Utc>,
     _poll: Task<()>,
 }
 
@@ -162,6 +168,8 @@ impl AgentsView {
             gather_dialog: None,
             last_toast: None,
             load: None,
+            lane_list: ListState::new(0, ListAlignment::Top, px(600.)),
+            now: Utc::now(),
             _poll: Task::ready(()),
         };
         // The first load starts with the view, so the poll's immediate first
@@ -593,6 +601,14 @@ impl Render for AgentsView {
     ) -> impl gpui_kit::IntoElement {
         let now = Utc::now();
         self.rendered_minute = minute(now);
+        self.now = now;
+        // Lane heights follow every state change that renders this view.
+        let lanes = self.visible_lanes().count();
+        if lanes != self.lane_list.item_count() {
+            self.lane_list.reset(lanes);
+        } else {
+            self.lane_list.remeasure_items(0..lanes);
+        }
         #[cfg(feature = "bench")]
         bench::on_render(self, window, cx);
         self.render_page(now, window, cx)

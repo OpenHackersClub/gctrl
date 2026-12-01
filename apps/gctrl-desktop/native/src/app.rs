@@ -15,7 +15,8 @@ use std::sync::{Arc, Mutex};
 
 /// Services that live as long as the app.
 struct Services {
-    _status: Entity<StatusItem>,
+    /// Created after the first frame paints, off the launch path.
+    status: Option<Entity<StatusItem>>,
     sidecar: Arc<Mutex<Option<Sidecar>>>,
     staged_update: Arc<Mutex<Option<PathBuf>>>,
 }
@@ -228,6 +229,7 @@ pub fn run() {
     app.on_reopen(windows::show_main);
 
     app.run(move |cx| {
+        ui::preinit(cx);
         gpui_kit::init(cx);
         ui::init(cx);
         menus::init(cx);
@@ -235,11 +237,10 @@ pub fn run() {
         #[cfg(feature = "bench")]
         crate::views::agents::bench::install(&args, cx);
 
-        let status = StatusItem::install(windows::show_main, cx);
         let sidecar_slot = Arc::new(Mutex::new(None));
         let staged = Arc::new(Mutex::new(None));
         cx.set_global(Services {
-            _status: status,
+            status: None,
             sidecar: sidecar_slot.clone(),
             staged_update: staged.clone(),
         });
@@ -249,7 +250,23 @@ pub fn run() {
         })
         .detach();
 
-        windows::open(route, cx);
+        // The status item waits for the first frame: the window is what the
+        // operator is waiting for.
+        let first = windows::open(route, cx);
+        let install_status = |cx: &mut App| {
+            if cx.global::<Services>().status.is_none() {
+                let status = StatusItem::install(windows::show_main, cx);
+                cx.global_mut::<Services>().status = Some(status);
+            }
+        };
+        match first {
+            Some(handle) => {
+                let _ = handle.update(cx, |_, window, _| {
+                    window.on_next_frame(move |_, cx| install_status(cx));
+                });
+            }
+            None => install_status(cx),
+        }
 
         cx.spawn(async move |cx: &mut AsyncApp| {
             while let Some(u) = url_rx.next().await {

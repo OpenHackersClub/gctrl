@@ -3,7 +3,7 @@
 //! the board SPA's zinc and emerald palette.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
+use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, ThemeRegistry};
 use gpui_kit::{
     App, ClickEvent, Div, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled,
     Window, div, px, rgba,
@@ -51,9 +51,39 @@ pub mod hue {
     }
 }
 
+/// The family GPUI draws `.SystemUIFont` with on macOS.
+const UI_FONT: &str = ".AppleSystemUIFont";
+const MONO_FONT: &str = "Menlo";
+/// Held only while components initialize; see [`preinit`].
+const PLACEHOLDER_MONO: &str = "Monaco";
+
+/// Call before `gpui_kit::init`. Naming the theme's fonts up front keeps
+/// gpui-component from enumerating every installed font at launch (about
+/// 70 ms on macOS) to confirm the platform defaults exist: both families
+/// below ship with macOS.
+pub fn preinit(cx: &mut App) {
+    let mut theme = Theme::default();
+    theme.font_family = UI_FONT.into();
+    theme.mono_font_family = PLACEHOLDER_MONO.into();
+    cx.set_global(theme);
+}
+
+/// Call after `gpui_kit::init`: the dark theme with the board's palette.
 pub fn init(cx: &mut App) {
+    let registry = ThemeRegistry::global(cx);
+    let (light, dark) = (
+        registry.default_light_theme().clone(),
+        registry.default_dark_theme().clone(),
+    );
+    {
+        let theme = Theme::global_mut(cx);
+        theme.light_theme = light;
+        theme.dark_theme = dark;
+    }
     Theme::change(ThemeMode::Dark, None, cx);
     let theme = Theme::global_mut(cx);
+    // Set directly: a font edit through `Theme::update` would run the probe.
+    theme.mono_font_family = MONO_FONT.into();
     theme.background = hue::zinc(950);
     theme.sidebar = hue::zinc(950);
     theme.border = hue::zinc(800);
@@ -168,6 +198,19 @@ pub fn muted(cx: &App) -> Hsla {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui_kit::test]
+    fn the_theme_is_dark_with_named_fonts(cx: &mut gpui_kit::TestAppContext) {
+        crate::testing::init(cx, std::sync::Arc::new(crate::kernel::fake::FakeKernel::new()));
+        cx.update(|cx| {
+            let t = cx.theme();
+            assert!(t.mode.is_dark());
+            assert_eq!(t.font_family.as_ref(), UI_FONT);
+            assert_eq!(t.mono_font_family.as_ref(), MONO_FONT);
+            assert_eq!(t.background, hue::zinc(950));
+            assert_eq!(t.primary, hue::emerald());
+        });
+    }
 
     #[test]
     fn shortens_home_dirs() {

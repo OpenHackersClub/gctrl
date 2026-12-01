@@ -12,6 +12,7 @@ use std::sync::Arc;
 /// Initialize components, theme and menus' actions, and install `fake`.
 pub fn init(cx: &mut TestAppContext, fake: Arc<FakeKernel>) {
     cx.update(|cx| {
+        crate::ui::preinit(cx);
         gpui_kit::init(cx);
         crate::ui::init(cx);
         Kernel::install(fake, cx);

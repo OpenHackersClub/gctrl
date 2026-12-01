@@ -19,7 +19,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement,
     KeyDownEvent, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px, rgb, uniform_list,
+    Window, div, list, px, rgb, uniform_list,
 };
 use std::ops::Range;
 
@@ -120,10 +120,9 @@ impl AgentsView {
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .overflow_scroll()
+                            .overflow_x_scroll()
                             .px_4()
-                            .pb_6()
-                            .child(self.render_board(now, cx)),
+                            .child(self.render_board(cx)),
                     )
                     .children(pane),
             )
@@ -271,7 +270,7 @@ impl AgentsView {
         4. * COLUMN_MIN + done + 4. * COLUMN_GAP + 24.
     }
 
-    fn render_board(&self, now: DateTime<Utc>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_board(&self, cx: &mut Context<Self>) -> AnyElement {
         let totals = self.totals();
         let header = h_flex().gap(px(COLUMN_GAP)).px_3().pt_3().pb_2().children(
             Column::ALL.into_iter().map(|c| {
@@ -324,17 +323,27 @@ impl AgentsView {
                     .into_any_element()
             }
             BoardStatus::Empty(text) => ui::empty(text).into_any_element(),
-            BoardStatus::Lanes(_) => v_flex()
-                .gap_2()
-                .children(
-                    self.visible_lanes()
-                        .map(|lane| self.render_lane(lane, now, cx)),
-                )
-                .into_any_element(),
+            BoardStatus::Lanes(_) => list(
+                self.lane_list.clone(),
+                cx.processor(|this, ix: usize, _window, cx| {
+                    let now = this.now;
+                    match this.visible_lanes().nth(ix) {
+                        Some(lane) => div()
+                            .pb_2()
+                            .child(this.render_lane(lane, now, cx))
+                            .into_any_element(),
+                        None => div().into_any_element(),
+                    }
+                }),
+            )
+            .flex_1()
+            .min_h_0()
+            .into_any_element(),
         };
 
         v_flex()
             .min_w(px(self.board_min_width()))
+            .h_full()
             .child(header)
             .child(body)
             .into_any_element()
