@@ -120,7 +120,10 @@ fn start_kernel(cx: &mut App, slot: Arc<Mutex<Option<Sidecar>>>) {
             .spawn(async { OsHost::new(None).healthy(sidecar::KERNEL_PORT) })
             .await;
         if external {
-            log::info!("kernel on :{} answers /health; not spawning", sidecar::KERNEL_PORT);
+            log::info!(
+                "kernel on :{} answers /health; not spawning",
+                sidecar::KERNEL_PORT
+            );
             return;
         }
         let user_data = user_data_dir();
@@ -316,7 +319,9 @@ mod tests {
     fn only_an_applications_folder_counts_as_installed() {
         assert!(is_installed(Path::new("/Applications/gctrl.app")));
         let home = std::env::var("HOME").unwrap();
-        assert!(is_installed(&Path::new(&home).join("Applications/gctrl.app")));
+        assert!(is_installed(
+            &Path::new(&home).join("Applications/gctrl.app")
+        ));
         assert!(!is_installed(Path::new("/tmp/dist/gctrl.app")));
         assert!(!is_installed(Path::new("/Applications/Sub/gctrl.app")));
     }

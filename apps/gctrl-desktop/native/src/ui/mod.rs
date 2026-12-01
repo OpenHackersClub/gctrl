@@ -201,7 +201,10 @@ mod tests {
 
     #[gpui_kit::test]
     fn the_theme_is_dark_with_named_fonts(cx: &mut gpui_kit::TestAppContext) {
-        crate::testing::init(cx, std::sync::Arc::new(crate::kernel::fake::FakeKernel::new()));
+        crate::testing::init(
+            cx,
+            std::sync::Arc::new(crate::kernel::fake::FakeKernel::new()),
+        );
         cx.update(|cx| {
             let t = cx.theme();
             assert!(t.mode.is_dark());

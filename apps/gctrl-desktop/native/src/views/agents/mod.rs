@@ -32,9 +32,8 @@ use filter::ProjectFilter;
 use gather::GatherDialog;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
-    ListAlignment, ListState, ParentElement as _, Render, SharedString, Task, WeakEntity, Window,
-    px,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable, ListAlignment,
+    ListState, ParentElement as _, Render, SharedString, Task, WeakEntity, Window, px,
 };
 use lanes::{
     GatherStage, Lane, ProjectOption, Toast, ToastKind, build_lanes, gather_error_message,
