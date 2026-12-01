@@ -101,3 +101,11 @@ describe("parseRoute — agents route", () => {
     expect(parseRoute("/agentsx")).toEqual({ page: "board", projectKey: null, view: "kanban" })
   })
 })
+
+describe("parseRoute — new agent", () => {
+  it("/agents/new → the new-agent page; /agents stays the board", () => {
+    expect(parseRoute("/agents/new")).toEqual({ page: "new-agent" })
+    expect(parseRoute("/agents/new/")).toEqual({ page: "new-agent" })
+    expect(parseRoute("/agents")).toEqual({ page: "agents" })
+  })
+})

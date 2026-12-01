@@ -29,6 +29,17 @@ impl Harness {
         }
     }
 
+    /// The command that starts a new interactive run, which takes the first
+    /// prompt as its last argument (spec § Start a run). None for a harness
+    /// whose CLI takes a prompt only in one-shot mode.
+    pub fn start_argv(self) -> Option<Vec<String>> {
+        match self {
+            Harness::ClaudeCode => Some(vec!["claude".into()]),
+            Harness::Codex => Some(vec!["codex".into()]),
+            Harness::Hermes | Harness::Pi => None,
+        }
+    }
+
     /// The fixed resume command for `native_id` (spec § Open and resume).
     pub fn resume_argv(self, native_id: &str) -> Vec<String> {
         let argv: Vec<&str> = match self {
@@ -224,6 +235,9 @@ pub struct AgentRun {
     pub cwd: String,
     pub cwd_exists: bool,
     pub worktree: Option<String>,
+    /// The project's main Git checkout; where a new run in this project starts.
+    #[serde(skip)]
+    pub checkout: Option<String>,
     pub git_branch: Option<String>,
     /// The outcome the run is working toward, one line.
     pub goal: Option<String>,

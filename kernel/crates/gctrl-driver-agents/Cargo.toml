@@ -15,8 +15,8 @@ regex = "1"
 memchr = "2"
 rusqlite = { version = "0.31", features = ["bundled"] }
 gctrl-mac-comm = { path = "../gctrl-mac-comm" }
+tempfile = { workspace = true }
 
 [dev-dependencies]
-tempfile = { workspace = true }
 tower = { workspace = true }
 http-body-util = { workspace = true }

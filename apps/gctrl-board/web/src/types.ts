@@ -757,3 +757,28 @@ export interface AgentOpenResult {
   detail?: string | null
   command?: string | null
 }
+
+/** A project a new run can start in (`GET /api/agents/projects`). */
+export interface AgentStartProject {
+  key: string
+  /** The project's main Git checkout: the new run's working directory. */
+  dir: string
+  /** Newest activity of the project's runs. */
+  updated_at: string
+  runs: number
+  live: number
+}
+
+export interface AgentStartOptions {
+  /** Newest activity first. */
+  projects: AgentStartProject[]
+  /** Harnesses that start a run with a first prompt. */
+  harnesses: AgentHarness[]
+}
+
+export interface AgentStartRequest {
+  project: string
+  harness: AgentHarness
+  /** The first prompt; empty starts the harness with none. */
+  prompt: string
+}

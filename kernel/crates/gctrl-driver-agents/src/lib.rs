@@ -1,14 +1,16 @@
 //! gctrl-driver-agents — kernel driver that indexes coding-agent runs on
-//! this machine (Claude Code, Codex, Hermes Agent, Pi) and reopens them.
+//! this machine (Claude Code, Codex, Hermes Agent, Pi), reopens them, and
+//! starts new ones.
 //!
 //! Spec: `vault/specs/architecture/apps/agent-panel.md`.
 //!
 //! - [`adapter`] is the per-harness contract and the shared process matcher.
 //! - [`claude`], [`codex`], [`hermes`], [`pi`] are the harness adapters.
 //! - [`procs`] probes the process table for liveness and ttys.
-//! - [`project`] maps a cwd to a project key and worktree name.
+//! - [`project`] maps a cwd to a project key, worktree name and checkout.
 //! - [`index`] assembles runs; [`gather`] moves runs into one terminal
-//!   window; [`routes`] serves `/api/agents/*`.
+//!   window; [`start`] lists the projects a new run can start in and writes
+//!   its first prompt; [`routes`] serves `/api/agents/*`.
 //!
 //! Harness stores are read-only to this driver. Focus and launch go through
 //! `gctrl-mac-comm`.
@@ -30,6 +32,7 @@ pub mod project;
 pub mod routes;
 pub mod session_map;
 pub mod sqlite_ro;
+pub mod start;
 pub mod text;
 
 pub use index::{AgentIndex, ListOptions, Paths};

@@ -1,7 +1,7 @@
 import type { AgentRun } from "../types"
 import { type AgentColumn, cardGoal, cardHeadline, cardProgress, formatUsage, relativeTime } from "../lib/agent-lanes"
 
-const HARNESS_MARK: Record<AgentRun["harness"], { label: string; className: string; title: string }> = {
+export const HARNESS_MARK: Record<AgentRun["harness"], { label: string; className: string; title: string }> = {
   "claude-code": {
     label: "CC",
     className: "bg-orange-500/10 text-orange-300 border-orange-500/25",

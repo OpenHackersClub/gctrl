@@ -6,6 +6,12 @@
 //! make every allowed cwd character literal. Each argv token matches a strict
 //! allowlist with no shell metacharacters. The rendered command reaches
 //! AppleScript as `item 1 of argv` and is never spliced into script source.
+//!
+//! Free text such as a first prompt never enters the command. The caller
+//! writes it to a file, and the command reads the file as its last argument:
+//! `-- "$(command cat '<file>')"`. A command substitution inside double
+//! quotes is one word and is not expanded again, so the file's bytes reach
+//! the harness unchanged.
 
 use crate::error::CommError;
 use crate::validate;
@@ -17,6 +23,10 @@ use std::sync::OnceLock;
 pub struct LaunchRequest {
     pub cwd: String,
     pub argv: Vec<String>,
+    /// A file whose contents the shell passes as the last argument, after
+    /// `--`. The path passes the same validator as `cwd`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_file: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -47,10 +57,20 @@ pub fn shell_command(req: &LaunchRequest) -> Result<String, CommError> {
             });
         }
     }
+    let prompt = match &req.prompt_file {
+        Some(file) => {
+            validate::cwd(file).map_err(|_| CommError::Validation {
+                field: "prompt_file",
+                pattern: r"/[A-Za-z0-9._/() \[\]+,&@!~=#:-]{0,512}",
+            })?;
+            format!(" -- \"$(command cat '{file}')\"")
+        }
+        None => String::new(),
+    };
     Ok(format!(
         "cd '{}' && {{ if command -v direnv >/dev/null 2>&1; then \
          _gctrl_direnv=$(direnv export bash) && eval \"$_gctrl_direnv\" && unset _gctrl_direnv; \
-         fi; }} && {}",
+         fi; }} && {}{prompt}",
         req.cwd,
         req.argv.join(" ")
     ))
@@ -228,6 +248,7 @@ mod tests {
         LaunchRequest {
             cwd: cwd.into(),
             argv: argv.iter().map(|s| s.to_string()).collect(),
+            prompt_file: None,
         }
     }
 
@@ -299,6 +320,58 @@ mod tests {
         assert!(matches!(
             open_tab_in_window(1, &bad, false).await,
             Err(CommError::Validation { .. })
+        ));
+    }
+
+    #[test]
+    fn prompt_file_reaches_the_harness_as_one_literal_argument() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("prompt-x.txt");
+        let pwned = tmp.path().join("pwned");
+        let prompt = format!(
+            "-p fix it; touch {p} $(touch {p}) `touch {p}`\n\"double\" 'single' $HOME \\ *\n",
+            p = pwned.display()
+        );
+        std::fs::write(&file, &prompt).unwrap();
+        let mut r = req("/tmp", &["fake_harness"]);
+        r.prompt_file = Some(file.to_str().unwrap().into());
+        let command = shell_command(&r).unwrap();
+        assert!(command.ends_with(&format!(
+            " && fake_harness -- \"$(command cat '{}')\"",
+            file.display()
+        )));
+        for shell in ["bash", "zsh"] {
+            let script = format!("fake_harness() {{ printf '%s|' \"$#\" \"$@\"; }}; {command}");
+            let output = match std::process::Command::new(shell)
+                .args(["-c", &script])
+                .output()
+            {
+                Ok(output) => output,
+                // zsh is the macOS login shell; a Linux CI runner may lack it.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound && shell != "bash" => continue,
+                Err(e) => panic!("{shell}: {e}"),
+            };
+            assert!(output.status.success(), "{shell}");
+            // Command substitution drops only the trailing newline.
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap(),
+                format!("2|--|{}|", prompt.trim_end_matches('\n')),
+                "{shell}"
+            );
+            assert!(!pwned.exists(), "{shell} ran text from the prompt");
+        }
+    }
+
+    #[test]
+    fn rejects_quote_in_prompt_file() {
+        let mut r = req("/tmp", &["claude"]);
+        r.prompt_file = Some("/tmp/it's.txt".into());
+        assert!(matches!(
+            shell_command(&r),
+            Err(CommError::Validation {
+                field: "prompt_file",
+                ..
+            })
         ));
     }
 

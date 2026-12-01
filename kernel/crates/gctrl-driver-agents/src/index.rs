@@ -38,6 +38,8 @@ pub struct Paths {
     pub pi_sessions: PathBuf,
     /// Where maps reported through `POST /api/agents/{id}/map` are kept.
     pub maps_dir: PathBuf,
+    /// Where `POST /api/agents` writes first prompts for the shell to read.
+    pub prompts_dir: PathBuf,
 }
 
 impl Paths {
@@ -48,6 +50,7 @@ impl Paths {
             hermes_home: home.join(".hermes"),
             pi_sessions: home.join(".pi").join("agent").join("sessions"),
             maps_dir: home.join(".gctrl").join("agent-maps"),
+            prompts_dir: home.join(".gctrl").join("agent-prompts"),
         }
     }
 
@@ -57,6 +60,7 @@ impl Paths {
         let mut p = Self::from_home(&home);
         if let Some(data) = dirs::data_dir() {
             p.maps_dir = data.join("gctrl").join("agent-maps");
+            p.prompts_dir = data.join("gctrl").join("agent-prompts");
         }
         let env = |k: &str| {
             std::env::var_os(k)
@@ -106,6 +110,7 @@ struct Inner {
 pub struct AgentIndex {
     inner: Mutex<Inner>,
     reported: KernelMaps,
+    prompts_dir: PathBuf,
     operations: Mutex<Operations>,
     /// Gather windows whose initial shell no run has used yet.
     fresh_windows: Mutex<std::collections::HashSet<i64>>,
@@ -220,13 +225,16 @@ pub fn launch_request(harness: Harness, native_id: &str, cwd: &str) -> LaunchReq
     LaunchRequest {
         cwd: cwd.to_string(),
         argv: harness.resume_argv(native_id),
+        prompt_file: None,
     }
 }
 
 impl AgentIndex {
     pub fn new(paths: Paths) -> Self {
         let reported = KernelMaps::open(paths.maps_dir.clone());
-        Self::with_parts(paths.adapters(), paths.home, reported)
+        let mut index = Self::with_parts(paths.adapters(), paths.home.clone(), reported);
+        index.prompts_dir = paths.prompts_dir;
+        index
     }
 
     /// An index over `adapters` whose reported maps live under `home`.
@@ -242,6 +250,7 @@ impl AgentIndex {
     ) -> Self {
         Self {
             reported,
+            prompts_dir: home.join(".gctrl").join("agent-prompts"),
             inner: Mutex::new(Inner {
                 adapters,
                 resolver: Resolver::new(home),
@@ -251,6 +260,11 @@ impl AgentIndex {
             operations: Mutex::new(Operations::default()),
             fresh_windows: Mutex::new(std::collections::HashSet::new()),
         }
+    }
+
+    /// Where first prompts for new runs are written.
+    pub fn prompts_dir(&self) -> &Path {
+        &self.prompts_dir
     }
 
     /// Return cached runs when refreshed within `max_age`, else refresh.
@@ -456,6 +470,7 @@ fn build_run(resolver: &mut Resolver, r: RunRecord, now: DateTime<Utc>) -> Agent
         cwd: r.cwd,
         cwd_exists,
         worktree: resolved.worktree,
+        checkout: resolved.checkout,
         git_branch: r.git_branch,
         goal: r.goal,
         progress: r.progress,

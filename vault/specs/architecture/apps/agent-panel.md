@@ -1,9 +1,9 @@
 # Agent Panel
 
-> A kanban board of every coding-agent conversation on the machine: Claude Code, Codex, Hermes Agent and Pi. Columns show state, swimlanes group runs by project, and a click focuses the live terminal pane or resumes the conversation in iTerm2. Selected runs can be gathered into one iTerm2 window on a chosen macOS Space. The board rebuilds from the harnesses' own stores, so it survives an app restart and a reboot.
+> A kanban board of every coding-agent conversation on the machine: Claude Code, Codex, Hermes Agent and Pi. Columns show state, swimlanes group runs by project, and a click focuses the live terminal pane or resumes the conversation in iTerm2. Selected runs can be gathered into one iTerm2 window on a chosen macOS Space, and the New agent page starts Claude Code or Codex in a project with a first prompt. The board rebuilds from the harnesses' own stores, so it survives an app restart and a reboot.
 
 **Status**: in progress. Slices: [ROADMAP § Agent Panel](../../gctrl/ROADMAP.md#agent-panel--in-progress).
-**Scope**: kernel driver `gctrl-driver-agents`, mac-comm `launch`, `open_window`, `focus_tty` and `close_tty`, driver-macos `switch_to`, the gctrl-board `/agents` page.
+**Scope**: kernel driver `gctrl-driver-agents`, mac-comm `launch`, `open_window`, `focus_tty` and `close_tty`, driver-macos `switch_to`, the gctrl-board `/agents` and `/agents/new` pages.
 **Related**: [adr-session-is-the-spine.md](adr-session-is-the-spine.md), [cc-permission-hook.md](cc-permission-hook.md), [mac-comm.md](../kernel/mac-comm.md), [driver-macos.md § Switching Spaces](../kernel/driver-macos.md#switching-spaces).
 
 ## Terms
@@ -96,6 +96,7 @@ The index lives in kernel memory. It is built on a background thread at kernel s
 4. The key keeps only `[A-Za-z0-9._-]` and is cut to 64 characters.
 5. A cwd under `~/Documents`, `~/Desktop`, `~/Downloads` or `~/Library/Mobile Documents`, or on a volume other than the home directory's, is keyed by its directory name, with no git call. macOS guards those locations with a privacy prompt; a read inside them from the kernel raises the prompt and blocks until it is answered.
 6. A git call that takes longer than 3 s is abandoned and counts as no repository, so rule 1 falls back to the cwd basename.
+7. The index records each run's checkout, the main working tree of its repository: the `~/workspaces/<path>` checkout for a cwd under `~/wt/<path>/<name>`, the directory that holds the shared `.git` for any other linked worktree, otherwise `git rev-parse --show-toplevel`. A run that rule 5 or 6 keeps from git has no checkout. The checkout is not part of the run JSON; § Start a run reads it.
 
 ## States
 
@@ -186,6 +187,29 @@ A body with no ids returns 400. When opening the window fails, the call returns 
 `DELETE /api/agents/{id}/gather` removes a run from the gather queue (204).
 
 `GET /api/agents/{id}` returns one run with its `map`.
+
+`GET /api/agents/projects` returns the projects a run can start in and the harnesses that start with a prompt (§ Start a run):
+
+```json
+{
+  "projects": [
+    { "key": "api", "dir": "/Users/me/workspaces/acme/api", "updated_at": "2026-11-28T09:00:00Z", "runs": 12, "live": 1 }
+  ],
+  "harnesses": ["claude-code", "codex"]
+}
+```
+
+`POST /api/agents?dry_run=false` with `{"project": "api", "harness": "claude-code", "prompt": "Fix the flaky test"}` starts a run:
+
+| Case | Status | Body |
+| --- | --- | --- |
+| Started | 200 | `{"action":"launched","detail":"iTerm2","command":"cd '…' && … && claude -- \"$(command cat '…/prompt-x1Y2z3.txt')\""}` |
+| `dry_run=true` | 200 | `{"action":"would_launch","detail":"<checkout>","command":"…"}`; no prompt file is written |
+| No listed project has the key | 404 | `unknown project` |
+| Harness with no start argv | 400 | `harness does not start with a prompt` |
+| Prompt over 64 KiB after trimming | 413 | `prompt is over 64 KiB` |
+| Prompt contains NUL | 400 | `prompt contains NUL` |
+| Automation denied | 403 | From mac-comm |
 
 `POST /api/agents/{id}/map` reports a session map for any harness, so a Codex, Hermes or Pi session (or a hook) can show the same goal, steps and hand-offs as a Claude session:
 
@@ -299,9 +323,51 @@ sequenceDiagram
 7. At most 32 runs move per gather.
 8. Open and gather MUST atomically claim each run before terminal side effects. One claim MUST own both immediate and queued work until completion or failure. Cancelling queued work MUST prevent another owner until the cancelled worker exits. Disconnecting an HTTP caller MUST retain ownership until its terminal operation finishes.
 
+## Start a run
+
+The New agent page starts a harness in a project with a first prompt. The kernel opens a new iTerm2 window on the active Space, changes to the project's checkout, and runs the harness with the prompt as its first message. The prompt reaches the harness through a file, never through the command text.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as Operator
+  box rgba(37,99,235,0.15) gctrl
+    participant P as New agent page
+    participant K as driver-agents
+    participant M as mac-comm
+  end
+  box rgba(156,163,175,0.15) macOS
+    participant I as iTerm2
+  end
+  U->>P: pick project and agent, type prompt, Start
+  P->>K: POST /api/agents
+  K->>K: refresh index, find the project's checkout
+  K->>K: write prompt file (mode 0600)
+  K->>M: open_window(command)
+  M->>I: create window on the active Space, write text command
+  I->>I: login shell reads the file into the harness's last argument
+  K-->>P: launched, command
+```
+
+1. A project is a `project_key` whose newest run with a checkout (§ Project key rule 7) has that checkout on disk. The directory is that checkout. A key with no such run is not listed. Projects are ordered by their newest run's `updated_at`, headless and stale runs included.
+2. The start argv is fixed per harness:
+
+   | Harness | Command |
+   | --- | --- |
+   | Claude Code | `claude -- "$(command cat '<file>')"` |
+   | Codex | `codex -- "$(command cat '<file>')"` |
+   | Hermes Agent | None: its CLI takes a prompt only in one-shot mode (`-z`, `chat -q`) |
+   | Pi | None |
+
+   With an empty prompt the command is the bare harness name.
+3. The kernel must not put prompt text in the command. It writes the trimmed prompt to `prompt-<random>.txt` under `<data dir>/gctrl/agent-prompts/` (`~/Library/Application Support` on macOS), file mode 0600, directory mode 0700. A command substitution inside double quotes is one word and is not expanded again, so `$`, quotes, backticks and newlines reach the harness unchanged. `--` ends option parsing, so a prompt that starts with `-` is not read as a flag. The file path passes the mac-comm `cwd` validator.
+4. A start deletes prompt files older than 7 days. A start whose window fails to open deletes its own file.
+5. The command follows § Open and resume rules 2 to 4: validated argv, AppleScript `argv` item, the tab's login shell, direnv before the harness.
+6. The window opens on the active Space, like a gather window. The new run shows on the board once the harness writes its first transcript entry.
+
 ## Adding a harness
 
-1. Add a `Harness` variant with its run-id prefix and resume argv (`model.rs`).
+1. Add a `Harness` variant with its run-id prefix, resume argv and, when its CLI takes a first prompt in an interactive session, start argv (`model.rs`).
 2. Add an adapter that implements `Adapter::scan` and returns one `RunRecord` per run (`adapter.rs` is the contract). An adapter without a live registry attributes processes with `adapter::match_processes`.
 3. Register the adapter in `Paths::adapters` with its store path and environment override.
 4. Add the harness mark to the board card.
@@ -325,7 +391,10 @@ sequenceDiagram
 7. Each card's **iTerm2 ↗** button focuses the live pane or resumes the run, without opening the session-map pane.
 8. **Select** switches the page to select mode: a click toggles a card's selection. **Gather N into a Space…** opens a dialog with the user desktops from `GET /api/macos/spaces` (the current one preselected), a preview of how each run moves, and **Close the panes they leave behind** (on by default).
 
+9. Route `/agents/new`, with a **New agent** nav entry, starts a run (§ Start a run). The left column lists `GET /api/agents/projects` with each project's key, checkout, live count and last activity, under a filter that matches every typed word against key or checkout. ↑ and ↓ move the selection; Enter moves focus to the prompt. The right column picks the agent from `harnesses` and holds the prompt. **Start in iTerm2** or ⌘↩ calls `POST /api/agents` and shows the result as a toast. On success the prompt clears, and the page stores the project and agent in `localStorage` (`gctrl.agents.lastStart`) as the next default. On failure the prompt stays.
+
 ## Privacy
 
 1. `/api/agents/*` is served only by the local kernel. The gctrl-board Cloudflare Worker does not proxy it, so prompts and paths stay on the machine.
+2. First prompts are files readable only by the user, deleted 7 days after they are written.
 2. The kernel's host-allowlist middleware limits every route to loopback Host headers.

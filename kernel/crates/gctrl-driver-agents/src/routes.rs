@@ -2,7 +2,8 @@
 
 use crate::gather::{gather, GatherRequest};
 use crate::index::{launch_request, AgentIndex, ListOptions};
-use crate::model::{AgentRun, LiveStatus, MapHandoff, OpenResponse};
+use crate::model::{AgentRun, Harness, LiveStatus, MapHandoff, OpenResponse};
+use crate::start::{self, PromptError};
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -11,7 +12,10 @@ use axum::{
     Json, Router,
 };
 use chrono::Utc;
-use gctrl_mac_comm::{launch::shell_command, CommError};
+use gctrl_mac_comm::{
+    launch::{shell_command, LaunchRequest},
+    CommError,
+};
 use serde::Deserialize;
 use std::sync::Arc;
 use std::time::Duration;
@@ -154,6 +158,108 @@ async fn open(
     }
 }
 
+/// Projects a new run can start in, and the harnesses that can start one.
+async fn start_options(State(index): State<Arc<AgentIndex>>) -> Response {
+    match runs(&index, LIST_MAX_AGE).await {
+        Ok(r) => Json(start::options(&r)).into_response(),
+        Err(resp) => resp,
+    }
+}
+
+#[derive(Deserialize)]
+struct StartBody {
+    /// A key from `GET /api/agents/projects`.
+    project: String,
+    harness: Harness,
+    /// The first prompt; empty starts the harness with none.
+    #[serde(default)]
+    prompt: String,
+}
+
+/// Start `harness` in a new iTerm2 window on the active Space, in the
+/// project's checkout, with the prompt as its first message.
+async fn start_run(
+    State(index): State<Arc<AgentIndex>>,
+    Query(p): Query<OpenParams>,
+    Json(body): Json<StartBody>,
+) -> Response {
+    let Some(argv) = body.harness.start_argv() else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "harness does not start with a prompt",
+        )
+            .into_response();
+    };
+    let prompt = match start::check_prompt(&body.prompt) {
+        Ok(t) => t.to_string(),
+        Err(PromptError::TooLong) => {
+            return (StatusCode::PAYLOAD_TOO_LARGE, "prompt is over 64 KiB").into_response()
+        }
+        Err(PromptError::Nul) => {
+            return (StatusCode::BAD_REQUEST, "prompt contains NUL").into_response()
+        }
+    };
+    let all = match runs(&index, LIST_MAX_AGE).await {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
+    let Some(project) = start::options(&all)
+        .projects
+        .into_iter()
+        .find(|x| x.key == body.project)
+    else {
+        return (StatusCode::NOT_FOUND, "unknown project").into_response();
+    };
+    let request = |prompt_file: Option<String>| LaunchRequest {
+        cwd: project.dir.clone(),
+        argv: argv.clone(),
+        prompt_file,
+    };
+
+    if p.dry_run {
+        let file = (!prompt.is_empty()).then(|| {
+            index
+                .prompts_dir()
+                .join("prompt-dry-run.txt")
+                .to_string_lossy()
+                .into_owned()
+        });
+        return match shell_command(&request(file)) {
+            Ok(c) => ok("would_launch", Some(project.dir), Some(c)),
+            Err(e) => comm_error(e),
+        };
+    }
+
+    let file = if prompt.is_empty() {
+        None
+    } else {
+        let dir = index.prompts_dir().to_path_buf();
+        match tokio::task::spawn_blocking(move || start::write_prompt(&dir, &prompt)).await {
+            Ok(Ok(path)) => Some(path),
+            Ok(Err(e)) => return comm_error(CommError::Io(e)),
+            Err(e) => return comm_error(CommError::Io(std::io::Error::other(e))),
+        }
+    };
+    let req = request(file.as_ref().map(|f| f.to_string_lossy().into_owned()));
+    // A disconnected HTTP caller must not cancel an in-flight terminal launch.
+    let result = tokio::spawn(async move { gctrl_mac_comm::open_window(&[req]).await }).await;
+    let error = match result {
+        Ok(Ok(w)) => {
+            return ok(
+                "launched",
+                Some("iTerm2".into()),
+                w.commands.into_iter().next(),
+            )
+        }
+        Ok(Err(e)) => e,
+        Err(e) => CommError::Io(std::io::Error::other(e)),
+    };
+    if let Some(f) = &file {
+        let _ = std::fs::remove_file(f);
+    }
+    comm_error(error)
+}
+
 #[derive(Deserialize)]
 struct ApproveBody {
     /// The `\N` of the hand-off row being approved.
@@ -289,7 +395,8 @@ async fn cancel_gather(State(index): State<Arc<AgentIndex>>, Path(id): Path<Stri
 
 pub fn router<S: Clone + Send + Sync + 'static>(index: Arc<AgentIndex>) -> Router<S> {
     Router::new()
-        .route("/api/agents", get(list))
+        .route("/api/agents", get(list).post(start_run))
+        .route("/api/agents/projects", get(start_options))
         .route("/api/agents/{id}", get(get_one))
         .route("/api/agents/gather", post(gather_runs))
         .route("/api/agents/map", post(update_map_by_process))
@@ -475,6 +582,109 @@ mod tests {
         assert!(command.ends_with(&format!(" && claude --resume {SID}")));
     }
 
+    /// A fake home whose one run sits in a Git checkout named `api`; returns
+    /// the checkout as Git reports it.
+    fn home_with_checkout(tmp: &std::path::Path) -> String {
+        let cwd = tmp.join("api");
+        std::fs::create_dir_all(&cwd).unwrap();
+        assert!(std::process::Command::new("git")
+            .arg("-C")
+            .arg(&cwd)
+            .args(["init", "-q"])
+            .status()
+            .unwrap()
+            .success());
+        fake_home(tmp, cwd.to_str().unwrap());
+        cwd.canonicalize().unwrap().to_str().unwrap().to_string()
+    }
+
+    async fn post_json(
+        app: Router,
+        uri: &str,
+        body: serde_json::Value,
+    ) -> (StatusCode, serde_json::Value) {
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = resp.status();
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let json = serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| serde_json::Value::String(String::from_utf8_lossy(&bytes).into()));
+        (status, json)
+    }
+
+    #[tokio::test]
+    async fn lists_projects_a_run_can_start_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        let checkout = home_with_checkout(tmp.path());
+        let (status, body) = call(app(tmp.path()), "GET", "/api/agents/projects").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["projects"][0]["key"], "api");
+        assert_eq!(body["projects"][0]["dir"], checkout.as_str());
+        assert_eq!(body["projects"][0]["runs"], 1);
+        assert_eq!(
+            body["harnesses"],
+            serde_json::json!(["claude-code", "codex"])
+        );
+    }
+
+    #[tokio::test]
+    async fn start_dry_run_reads_the_prompt_from_a_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let checkout = home_with_checkout(tmp.path());
+        let prompts = tmp.path().join(".gctrl/agent-prompts");
+        let (status, body) = post_json(
+            app(tmp.path()),
+            "/api/agents?dry_run=true",
+            serde_json::json!({"project": "api", "harness": "claude-code", "prompt": "fix it; $(rm -rf ~)"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["action"], "would_launch");
+        assert_eq!(body["detail"], checkout.as_str());
+        let command = body["command"].as_str().unwrap();
+        assert!(command.starts_with(&format!("cd '{checkout}' && ")));
+        assert!(command.ends_with(&format!(
+            " && claude -- \"$(command cat '{}')\"",
+            prompts.join("prompt-dry-run.txt").display()
+        )));
+        assert!(!command.contains("rm -rf"));
+        assert!(!prompts.exists(), "a dry run writes no prompt file");
+
+        let (_, body) = post_json(
+            app(tmp.path()),
+            "/api/agents?dry_run=true",
+            serde_json::json!({"project": "api", "harness": "codex", "prompt": "  "}),
+        )
+        .await;
+        assert!(body["command"].as_str().unwrap().ends_with(" && codex"));
+    }
+
+    #[tokio::test]
+    async fn start_rejects_unknown_project_harness_and_long_prompt() {
+        let tmp = tempfile::tempdir().unwrap();
+        home_with_checkout(tmp.path());
+        let post = |body: serde_json::Value| post_json(app(tmp.path()), "/api/agents", body);
+        let (status, _) =
+            post(serde_json::json!({"project": "nope", "harness": "codex", "prompt": "hi"})).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _) =
+            post(serde_json::json!({"project": "api", "harness": "hermes", "prompt": "hi"})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let long = "a".repeat(start::MAX_PROMPT_BYTES + 1);
+        let (status, _) =
+            post(serde_json::json!({"project": "api", "harness": "codex", "prompt": long})).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
     #[tokio::test]
     async fn open_rejects_missing_cwd_and_unknown_id() {
         let tmp = tempfile::tempdir().unwrap();
@@ -520,6 +730,7 @@ mod tests {
             cwd: "/w".into(),
             cwd_exists: true,
             worktree: None,
+            checkout: None,
             git_branch: None,
             goal: None,
             progress: None,
