@@ -1,0 +1,138 @@
+{
+  "id": "claude:0b7e2c1a-5d3f-4a8e-9c61-2f4d8a7b3e10",
+  "harness": "claude-code",
+  "native_id": "0b7e2c1a-5d3f-4a8e-9c61-2f4d8a7b3e10",
+  "title": "s-site-refresh",
+  "name": "s-site-refresh",
+  "project_key": "web",
+  "cwd": "/Users/me/wt/acme/web/site-refresh",
+  "cwd_exists": true,
+  "worktree": "site-refresh",
+  "git_branch": "feat/site-refresh",
+  "goal": "Ship the site refresh",
+  "progress": {
+    "status": "handoff",
+    "summary": "Preview deployed; waiting on review",
+    "current_step": null,
+    "steps_done": 6,
+    "steps_total": 6
+  },
+  "last_prompt": "Change the hero copy and redeploy",
+  "pr": {
+    "number": 7,
+    "url": "https://github.com/acme/web/pull/7",
+    "repository": "acme/web"
+  },
+  "cost_usd": null,
+  "tokens": null,
+  "model": null,
+  "started_at": "2026-11-18T03:09:10.615Z",
+  "updated_at": "2026-12-01T07:58:24.020Z",
+  "headless": false,
+  "archived": false,
+  "stale": false,
+  "live": {
+    "pid": 4242,
+    "tty": "/dev/ttys004",
+    "status": "idle"
+  },
+  "state": "idle",
+  "resume_command": "cd '/Users/me/wt/acme/web/site-refresh' && { if command -v direnv >/dev/null 2>&1; then _gctrl_direnv=$(direnv export bash) && eval \"$_gctrl_direnv\" && unset _gctrl_direnv; fi; } && claude --resume 0b7e2c1a-5d3f-4a8e-9c61-2f4d8a7b3e10",
+  "map": {
+    "source": "session-map",
+    "name": "s-site-refresh",
+    "goal": "Ship the site refresh",
+    "goal_pinned": true,
+    "status": "handoff",
+    "summary": "Preview deployed; waiting on review",
+    "steps": [
+      {
+        "text": "Read the spec",
+        "status": "completed"
+      },
+      {
+        "text": "Write the parser",
+        "status": "completed"
+      },
+      {
+        "text": "Add tests",
+        "status": "completed"
+      },
+      {
+        "text": "Wire the route",
+        "status": "completed"
+      },
+      {
+        "text": "Update docs",
+        "status": "completed"
+      },
+      {
+        "text": "Deploy and verify",
+        "status": "completed"
+      }
+    ],
+    "handoffs": [
+      {
+        "who": "operator",
+        "type": "signoff",
+        "action": "Review and merge #7",
+        "why": "The preview build serves the branch",
+        "n": 1,
+        "pinned": false
+      },
+      {
+        "who": "operator",
+        "type": "signoff",
+        "action": "Approve the schema migration",
+        "why": "It drops an unused column",
+        "n": 2,
+        "pinned": false
+      },
+      {
+        "who": "operator",
+        "type": "signoff",
+        "action": "Pick the contact address for the footer",
+        "n": 3,
+        "pinned": false
+      }
+    ],
+    "refs": [
+      {
+        "kind": "pr",
+        "repo": "acme/api",
+        "number": 7,
+        "url": "https://github.com/acme/api/pull/7",
+        "roles": [
+          "created",
+          "viewed"
+        ],
+        "title": "feat(api): example change 7",
+        "state": "merged"
+      },
+      {
+        "kind": "pr",
+        "repo": "acme/api",
+        "number": 8,
+        "url": "https://github.com/acme/api/pull/8",
+        "roles": [
+          "created",
+          "edited",
+          "viewed"
+        ],
+        "title": "feat(api): example change 8",
+        "state": "merged"
+      }
+    ],
+    "reports": [
+      {
+        "slug": "launch-plan",
+        "url": "https://reports.example.com/report/launch-plan",
+        "unanswered": 2,
+        "done": false
+      }
+    ],
+    "repo": "acme/web",
+    "branch": "feat/site-refresh",
+    "updated_at": "2026-12-01T07:55:19.744Z"
+  }
+}
