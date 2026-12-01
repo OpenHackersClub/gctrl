@@ -238,7 +238,7 @@ Every action is pinned to a commit SHA, every checkout drops its token (`persist
 | `BOARD_ACCESS_AUD` | variable | Audience tag of the production Worker's Access application |
 | `BOARD_PREVIEW_ACCESS_AUD` | variable | Audience tag of the preview Worker's Access application |
 
-`apps/uebermensch-pages` deploys by hand with `pnpm deploy`, which reads `CF_ACCESS_TEAM_DOMAIN`, `UEBERMENSCH_ACCESS_AUD` and `UEBERMENSCH_R2_BUCKET` from the environment.
+`apps/uebermensch-pages` deploys by hand with `pnpm run deploy`, which reads `CF_ACCESS_TEAM_DOMAIN`, `UEBERMENSCH_ACCESS_AUD` and `UEBERMENSCH_R2_BUCKET` from the environment. The Astro Cloudflare adapter bundles the Worker during `astro build` and writes the Wrangler config it deploys with to `dist/server/wrangler.json`, so the script writes `wrangler.deploy.toml`, builds against it (`CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH=wrangler.deploy.toml astro build`), and runs `wrangler deploy` without `--config`.
 
 ### Future: Further Cloudflare Shift
 
