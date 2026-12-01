@@ -11,7 +11,7 @@ The rest of `apps/gctrl-desktop/` supports the crate:
 
 | Path | Holds |
 | --- | --- |
-| `package.json` | `build.appId` and `build.productName`, which `bundle.sh` reads; pnpm scripts `build` (`bundle.sh`), `test` (`cargo test`) and `lint` (`cargo clippy`, warnings denied) |
+| `package.json` | `build.appId` and `build.productName`, which `bundle.sh` reads; pnpm scripts `bundle` (`bundle.sh`; named so the workspace `build` target does not compile the release app), `test` (`cargo test`) and `lint` (`cargo clippy`, warnings denied) |
 | `build/icon.png`, `build/icon.icns` | The app icon; `bundle.sh` copies the `.icns` into the bundle |
 | `scripts/build-icon.sh` | Regenerates `icon.icns` from `icon.png` with `sips` and `iconutil` |
 | `bench/ui-runtime/` | The UI-runtime benchmark harness ([§ Performance Budgets](#performance-budgets)) |
