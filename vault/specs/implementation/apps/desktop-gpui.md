@@ -213,6 +213,8 @@ The measured column is `run.py --target gctrl-gpui` on the release build with th
 2. The theme names its UI and monospace families before `gpui_kit::init`, which keeps `gpui-component` from enumerating every installed font at launch.
 3. The status item is created after the first frame, and a second after the last window closes the app returns free malloc pages with `malloc_zone_pressure_relief`.
 
+While frames render back to back (the first load, or a poll that changes the board), the footprint also counts about 420 MB of window-sized GPU surfaces that Metal holds for drawing. The minimal GPUI app shows the same amount under the same load. It returns within about a second of the last frame, so the memory budgets are taken 5 s after paint.
+
 ## Out of Scope
 
 - The inbox view ([gctrl-inbox.md](../../architecture/apps/gctrl-inbox.md) is deprecated).
