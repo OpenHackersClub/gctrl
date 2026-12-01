@@ -18,6 +18,9 @@ mod gather;
 pub mod lanes;
 mod pane;
 
+#[cfg(feature = "bench")]
+pub mod bench;
+
 #[cfg(test)]
 mod tests;
 
@@ -616,6 +619,8 @@ impl Render for AgentsView {
     ) -> impl gpui_kit::IntoElement {
         let now = Utc::now();
         self.rendered_minute = minute(now);
+        #[cfg(feature = "bench")]
+        bench::on_render(self, window, cx);
         self.render_page(now, window, cx)
     }
 }
