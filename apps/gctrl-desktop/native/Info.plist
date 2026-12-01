@@ -8,8 +8,9 @@
   <string>gctrl</string>
   <key>CFBundleIconFile</key>
   <string>gctrl</string>
-  <!-- scripts/bundle.sh fills the identifier from the Electron build's appId,
-       so the Login Item, URL handler and privacy grants carry over. -->
+  <!-- scripts/bundle.sh fills the identifier from build.appId in
+       ../package.json. It never changes, so the Login Item, URL handler
+       and privacy grants carry over across upgrades. -->
   <key>CFBundleIdentifier</key>
   <string>@BUNDLE_ID@</string>
   <key>CFBundleInfoDictionaryVersion</key>

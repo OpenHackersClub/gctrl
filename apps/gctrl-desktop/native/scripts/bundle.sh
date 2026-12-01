@@ -12,7 +12,7 @@
 #   GCTRL_KERNEL_BIN      prebuilt universal kernel; skips the kernel build
 #   GCTRL_SIGN_IDENTITY   codesign identity ("Developer ID Application: …")
 #   APPLE_API_KEY, APPLE_API_KEY_ID, APPLE_API_ISSUER
-#                         notarytool credentials (desktop-electron.md
+#                         notarytool credentials (desktop-gpui.md
 #                         § Code Signing and Notarization)
 
 set -euo pipefail
@@ -36,8 +36,8 @@ done
 
 command -v lipo >/dev/null || { echo "lipo not found: macOS host required" >&2; exit 1; }
 
-# The bundle identifier, product name and scheme equal the Electron build's,
-# so an upgrade keeps the Login Item, URL handler and privacy grants.
+# The bundle identifier comes from build.appId in ../package.json and never
+# changes, so an upgrade keeps the Login Item, URL handler and privacy grants.
 BUNDLE_ID="$(node -p "require('${HERE}/../package.json').build.appId")"
 VERSION="$(grep -m1 '^version' "${HERE}/Cargo.toml" | cut -d'"' -f2)"
 

@@ -17,7 +17,7 @@ cleanup() {
 }
 trap cleanup INT TERM EXIT
 
-# If anything is already on :4318 (gctrl-desktop's bundled kernel sidecar, a
+# If anything is already on :4318 (the kernel sidecar bundled in gctrl.app, a
 # brew/cargo `gctrld serve`, or some other listener), `cargo run -- serve`
 # will fail to bind. Detect and bail with a hint instead of thrashing.
 if lsof -nP -iTCP:4318 -sTCP:LISTEN >/dev/null 2>&1; then
