@@ -10,16 +10,23 @@ The app is one Rust crate, `gctrl-desktop`, at `apps/gctrl-desktop/native/`. It 
 ```
 apps/gctrl-desktop/native/
 ├── Cargo.toml
-├── Info.plist                # bundle template: scheme, LSUIElement, version
+├── rust-toolchain.toml       # Rust 1.100.1; gpui-pre 0.3.15 needs 1.98 or later
+├── Info.plist                # bundle template: identifier, scheme, version
 ├── entitlements.plist        # hardened runtime, no JIT entitlements
+├── assets/                   # status-item template icon
+├── scripts/bundle.sh         # universal2 build, signing, notarization, DMG, feed zip
 ├── src/
-│   ├── main.rs               # Application setup, globals, first window
+│   ├── app.rs                # launch, globals, quit
 │   ├── shell/                # windows, menus, routes, toasts
 │   │   ├── route.rs          # path grammar shared with the SPA
-│   │   └── windows.rs        # most-recently-focused registry
+│   │   ├── windows.rs        # most-recently-focused registry, activation policy
+│   │   ├── workspace.rs      # one window: sidebar, page, Nav
+│   │   ├── menus.rs
+│   │   └── toast.rs
 │   ├── kernel/
 │   │   ├── client.rs         # KernelClient trait + ureq implementation
-│   │   ├── types.rs          # wire types for every route the views call
+│   │   ├── api/              # one typed function per route and its wire types, by area
+│   │   ├── fake.rs           # FakeKernel for tests
 │   │   ├── sse.rs            # SSE reader with Last-Event-ID resume
 │   │   └── sidecar.rs        # singleton check, spawn, backoff, stop
 │   ├── platform/
@@ -28,9 +35,10 @@ apps/gctrl-desktop/native/
 │   │   ├── login_item.rs     # SMAppService, register once
 │   │   ├── vault.rs          # vault-config.json, folder picker
 │   │   ├── power.rs          # IOPMAssertion fallback
-│   │   └── updater.rs
+│   │   └── updater.rs        # signed-zip feed
 │   ├── views/                # one module per route (see § Views)
-│   └── ui/                   # theme, card, badge, kpi, pill, table wrappers
+│   ├── ui/                   # theme and shared building blocks
+│   └── testing.rs            # view-test window with FakeKernel
 └── tests/                    # contract tests against recorded kernel JSON
 ```
 
@@ -38,17 +46,20 @@ apps/gctrl-desktop/native/
 
 | Crate | Version | Use |
 | --- | --- | --- |
-| `gpui-component` | `=0.11.0` | Components: input, table, virtual list, select, dialog, popover, tabs, tree, scroll, Markdown text view, chart, theme. It pins `gpui-pre =0.3.14`, so the app uses that GPUI snapshot and does not depend on crates.io `gpui` 0.2.2. |
+| `gpui-kit` | `=0.12.0` | GPUI (`gpui-pre` 0.3.15), `gpui-component` 0.12 and the Lucide icon assets, pinned together. Components: input, textarea, table, virtual list, select, dialog, sheet, popover, tabs, scroll, Markdown text view, chart, theme, notifications. The app does not depend on crates.io `gpui` 0.2.2. |
 | `tray-icon` | `0.27` | NSStatusItem; GPUI has no status-item API |
 | `muda` | `0.22` | The status item's NSMenu and its click events |
 | `ureq` | `3` | Blocking HTTP and SSE reads on the GPUI background executor; no Tokio runtime |
 | `serde`, `serde_json` | `1` | Wire types |
 | `objc2-service-management` | `0.3` | `SMAppService` Login Item |
-| `objc2-io-kit` | `0.3` | `IOPMAssertionCreateWithName` power fallback |
+| `objc2-io-kit`, `objc2-core-foundation` | `0.3` | `IOPMAssertionCreateWithName` power fallback |
+| `png` | `0.18` | Decodes the status-item icon |
+| `sha2` | `0.10` | Checks update downloads |
+| `regex`, `chrono`, `futures`, `libc`, `log` | — | Route and URL patterns, timestamps, channels, signals, logging |
 
-`gpui-pre` 0.3.14 provides `set_activation_policy`, `show_system_notification`, `set_menus`, `set_dock_menu`, `on_open_urls`, `register_url_scheme`, `prompt_for_paths` and AccessKit integration. A version bump of `gpui-component` must move `gpui-pre` with it; the two are upgraded together in one PR.
+`gpui-pre` 0.3.15 provides `set_activation_policy`, `show_system_notification`, `set_menus`, `set_dock_menu`, `on_open_urls`, `on_reopen`, `prompt_for_paths`, `QuitMode::Explicit` and AccessKit integration. `gpui-kit` moves GPUI, `gpui-base`, `gpui-component` and the assets together, so an upgrade is one version bump in one PR.
 
-TODO(desktop): confirm that `tray-icon` and `muda` deliver menu events while GPUI owns the `NSApplication` run loop. The foundation slice ([#250](https://github.com/OpenHackersClub/gctrl/issues/250)) must not merge until this works; if it fails, `status_item.rs` builds the NSStatusItem and NSMenu directly with `objc2-app-kit`.
+`tray-icon` and `muda` deliver menu events while GPUI owns the `NSApplication` run loop: the `muda` event handler sends each clicked item's id over a channel, and a task on the GPUI foreground executor reads it.
 
 ## Launch Sequence
 
@@ -86,7 +97,7 @@ sequenceDiagram
 
 ## Kernel Client
 
-1. `KernelClient` is a trait with one method per kernel route the views call. Views depend on the trait; tests inject `FakeKernel`.
+1. `KernelClient` is a trait with one transport method, `send(Request)`, and `stream` for SSE. `kernel/api/<area>.rs` holds one typed function per kernel route the views call, with that route's wire types. Views call those functions through the `Kernel` global; tests install `FakeKernel` in its place.
 2. The base URL is `http://127.0.0.1:4318`. `GCTRL_KERNEL_URL` overrides it in dev builds only.
 3. Each request runs on the background executor and delivers its result to the owning entity on the foreground executor.
 4. The connect timeout is 2 s. The read timeout is 10 s, except `GET /api/agents`, which is 30 s, because the kernel scans transcripts on a cold index.
@@ -102,13 +113,14 @@ sequenceDiagram
 | --- | --- |
 | `/`, `/projects/:key`, `/projects/:key/gantt` | Issue board (kanban or Gantt) |
 | `/agents` | Agents board |
+| `/agents/new` | New agent |
 | `/analytics`, `/analytics/:tab`, `/analytics/sessions/:id` | Analytics |
 | `/schedule`, `/schedule/:name`, `/schedule/:name/runs/:id` | Schedule |
 | `/settings/macos-spaces` | Settings |
 | `/inbox`, `/inbox/:id` | Agents board |
 | anything else | Issue board, no project |
 
-Every window holds one route. `File → New Window` (`⌘N`) and the project selector's open-in-window action open a window at a route. `gctrl://inbox/...` links route into the most recently focused window. Lane links (PRs, issues) open in the default browser.
+The first window opens at `/agents`, or at the path given with `--route`. Every window holds one route. `File → New Window` (`⌘N`) and the project selector's open-in-window action open a window at a route. `gctrl://inbox/...` links route into the most recently focused window. Lane links (PRs, issues) open in the default browser.
 
 ## Views
 
@@ -120,6 +132,7 @@ Each view must reach parity with the SPA component named in the reference column
 | Gantt | `GanttBoard` | Dragging a bar calls `issues.schedule` with whole-day dates. Unscheduled issues list in a tray; dropping one on the axis calls `issues.schedule`. |
 | Agents board | `AgentsPage`, `AgentRunCard`, `AgentDetailPane`, `GatherDialog`, `ProjectFilter`, `LaneLinks` | Column rules match `lib/agent-lanes.ts`, including Needs you from pending inbox requests and `blocked`/`handoff` session maps. Clicking a card calls `agents.open`. Approve buttons call `agents.approve`. Multi-select feeds `agents.gather`. Cards render with `uniform_list` when a lane holds more than 200 runs. |
 | Analytics | `AnalyticsPage` | Five tabs: Overview (KPIs, cost table), Sessions (list, detail with prompts and span tree, live stream), Usage (network panel), Evals (rules, score lookup), Contributions (sync status). Session and prompt lists are virtualized. |
+| New agent | `NewAgentPage` | Filterable project list (arrow keys move the selection, Enter moves to the prompt), harness choice, prompt textarea; `⌘↩` or Start calls `POST /api/agents`. The last project and harness persist in `new-agent.json` in the app's data directory. |
 | Schedule | `SchedulePage` | KPI strip, status grid, routine cards with a sparkline of the last 30 runs within 30 days, detail drawer, run rows; run now, enable and disable call `schedules.*`. |
 | Settings | `MacosSpacesPage` | Accessibility state with a prompt button, capability rows, Space list with rename and switch. |
 
@@ -151,7 +164,12 @@ Text entry (issue title and body, comments, filters, Space names) uses the `gpui
 
 ### Updates
 
-The updater checks at launch and every 4 h; dev builds never check. TODO(desktop): choose between Sparkle 2 and a feed of signed `.zip` releases verified with `SecStaticCodeCheckValidity` before relaunch. The packaging slice ([#257](https://github.com/OpenHackersClub/gctrl/issues/257)) decides.
+Updates come from a feed of signed `.zip` releases. Sparkle 2 is not used: it adds an Objective-C framework and its own update UI, and the feed needs only `codesign` checks.
+
+1. A packaged build reads `https://updates.gctrl.dev/mac/latest.json` (`{version, url, sha256}`) at launch and every 4 h. Dev builds and `GCTRL_UPDATES=0` never check.
+2. A higher `major.minor.patch` is downloaded over HTTPS, its SHA-256 compared with the feed's, and the zip extracted with `ditto`.
+3. The extracted bundle must pass `codesign --verify --deep --strict` and satisfy the running app's designated requirement, so only a bundle from the same Developer ID installs. An ad-hoc signed app has no stable requirement and installs no updates.
+4. The verified bundle replaces the installed one after the app quits.
 
 ## Packaging
 
@@ -159,7 +177,8 @@ The updater checks at launch and every 4 h; dev builds never check. TODO(desktop
 2. The app binary and the kernel are universal2 (arm64 and x86_64, fused with `lipo`). The kernel stays at `Contents/Resources/kernel/gctrl-kernel` and is signed separately before the bundle.
 3. The hardened runtime is on. The app requests no `allow-jit` or `allow-unsigned-executable-memory` entitlement.
 4. Release builds compile Metal shaders at build time; the `runtime_shaders` feature is for dev builds only, because it compiles shaders on every launch. Build machines need the Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`).
-5. Signing and notarization use `codesign` and `xcrun notarytool` with the credentials described in [desktop-electron.md § Code Signing and Notarization](desktop-electron.md#code-signing-and-notarization). The DMG is built with `hdiutil`.
+5. Signing and notarization use `codesign` and `xcrun notarytool` with the credentials described in [desktop-electron.md § Code Signing and Notarization](desktop-electron.md#code-signing-and-notarization). Without `GCTRL_SIGN_IDENTITY` the bundle is signed ad hoc and not notarized. The DMG is built with `hdiutil`.
+6. `scripts/bundle.sh` runs the whole sequence and writes `dist/gctrl.app`, the DMG, and the feed's zip and `latest.json`. It reads the bundle identifier from the Electron build's `package.json` at build time.
 
 ## Testing
 

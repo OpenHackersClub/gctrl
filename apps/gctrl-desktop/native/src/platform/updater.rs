@@ -8,8 +8,7 @@
 //!    satisfy the running app's designated requirement, so only a bundle from
 //!    the same signer installs. An ad-hoc signed running app has no stable
 //!    requirement and never installs updates.
-//! 4. The staged bundle replaces the installed one when the operator chooses
-//!    "Restart to update", or at the next quit.
+//! 4. The staged bundle replaces the installed one after the app quits.
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
