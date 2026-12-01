@@ -351,3 +351,42 @@ async fn board_export_and_import_stay_inside_vault_mounts() {
     }
     assert!(!vault.path().join(".claude").exists());
 }
+
+#[tokio::test]
+async fn rss_poll_refuses_outside_vault_and_non_public_feeds() {
+    let app = router();
+    let vault = TempDir::new().unwrap();
+    let outside = TempDir::new().unwrap();
+    let (status, _) = create_mount(&app, "kb", &vault.path().to_string_lossy()).await;
+    assert_eq!(status, 201);
+
+    let (status, body) = post_json(
+        &app,
+        "/api/rss/poll",
+        serde_json::json!({
+            "feed_url": "https://example.com/feed.xml",
+            "vault_dir": outside.path().to_string_lossy(),
+        }),
+    )
+    .await;
+    assert_eq!(status, 403, "{body}");
+
+    for feed in [
+        "file:///etc/passwd",
+        "http://127.0.0.1:4318/api/schedules",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://localhost:4318/health",
+    ] {
+        let (status, body) = post_json(
+            &app,
+            "/api/rss/poll",
+            serde_json::json!({ "feed_url": feed, "vault_dir": vault.path().to_string_lossy() }),
+        )
+        .await;
+        assert!(
+            status == 403 || status == 502,
+            "{feed} returned {status}: {body}"
+        );
+        assert!(!body.contains("\"ok\":true"), "{body}");
+    }
+}

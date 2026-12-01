@@ -21,15 +21,14 @@ pub enum RenderMode {
         wait_for: Option<String>,
     },
     /// Local kernel `driver-browser`. Acquires a session from the
-    /// running gctrld at `kernel_base_url` and drives it over CDP to
-    /// produce post-JS HTML. Use for SPA scraping when CF Browser
-    /// Rendering quotas are inconvenient. Requires `gctrld` reachable
-    /// on the loopback (default `http://127.0.0.1:4318`).
+    /// running gctrld and drives it over CDP to produce post-JS HTML. Use
+    /// for SPA scraping when CF Browser Rendering quotas are inconvenient.
+    /// The kernel address comes from [`crate::FetchOptions`], never from the
+    /// request; the target URL must be `http(s)` and resolve to a public
+    /// address.
     Kernel {
         #[serde(default)]
         wait_for: Option<String>,
-        #[serde(default)]
-        kernel_base_url: Option<String>,
     },
 }
 
@@ -47,26 +46,51 @@ pub trait RenderBackend: Send + Sync {
 }
 
 /// Static backend — reqwest GET, returns raw HTML.
+///
+/// [`StaticBackend::new`] reaches only public `http(s)` addresses, on the
+/// first request and on every redirect (see [`crate::guard`]).
+/// [`StaticBackend::unrestricted`] drops that limit for the operator's own
+/// CLI. Both stop reading the body at `body_cap` bytes.
 pub struct StaticBackend {
     client: Client,
+    public_only: bool,
+    body_cap: usize,
 }
 
 impl StaticBackend {
     pub fn new(user_agent: &str) -> Result<Self, NetError> {
+        Ok(Self {
+            client: crate::guard::public_client(user_agent, Duration::from_secs(30))?,
+            public_only: true,
+            body_cap: crate::guard::DEFAULT_BODY_CAP_BYTES,
+        })
+    }
+
+    /// A backend that may reach loopback and LAN addresses. Only for the
+    /// operator's own CLI, never for a URL from an HTTP caller.
+    pub fn unrestricted(user_agent: &str) -> Result<Self, NetError> {
         let client = Client::builder()
             .user_agent(user_agent)
             .timeout(Duration::from_secs(30))
             .build()?;
-        Ok(Self { client })
+        Ok(Self {
+            client,
+            public_only: false,
+            body_cap: crate::guard::DEFAULT_BODY_CAP_BYTES,
+        })
     }
 }
 
 #[async_trait]
 impl RenderBackend for StaticBackend {
     async fn render(&self, url: &str) -> Result<RenderedHtml, NetError> {
-        let resp = self.client.get(url).send().await?;
+        let parsed = url::Url::parse(url)?;
+        if self.public_only {
+            crate::guard::check_url(&parsed)?;
+        }
+        let resp = self.client.get(parsed).send().await?;
         let status = resp.status().as_u16();
-        let html = resp.text().await?;
+        let html = crate::guard::read_text_capped(resp, self.body_cap).await?;
         Ok(RenderedHtml { url: url.to_string(), status, html })
     }
 }
@@ -323,6 +347,9 @@ struct KernelSessionInfo {
 #[async_trait]
 impl RenderBackend for KernelBrowserBackend {
     async fn render(&self, url: &str) -> Result<RenderedHtml, NetError> {
+        // The browser runs on the kernel host: refuse `file://` and other
+        // schemes, and hosts that resolve to private or loopback addresses.
+        crate::guard::check_url_resolved(&url::Url::parse(url)?).await?;
         let session = acquire_kernel_session(self).await?;
         let cdp_token = self
             .token
@@ -625,5 +652,70 @@ mod tests {
         let be = StaticBackend::new("gctrl-test").unwrap();
         // Just verify it constructs; network call happens in integration tests.
         let _ = be;
+    }
+
+    #[test]
+    fn render_mode_kernel_ignores_caller_base_url() {
+        let m: RenderMode = serde_json::from_str(
+            r##"{"kind":"kernel","wait_for":"#app","kernel_base_url":"http://10.0.0.5:4318"}"##,
+        )
+        .unwrap();
+        let json = serde_json::to_string(&m).unwrap();
+        assert!(!json.contains("kernel_base_url"), "{json}");
+        assert!(!json.contains("10.0.0.5"), "{json}");
+    }
+
+    #[tokio::test]
+    async fn static_backend_refuses_non_public_targets() {
+        let be = StaticBackend::new("gctrl-test").unwrap();
+        for url in [
+            "file:///etc/passwd",
+            "http://127.0.0.1:1/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://localhost:1/",
+        ] {
+            assert!(be.render(url).await.is_err(), "{url} should be refused");
+        }
+    }
+
+    #[tokio::test]
+    async fn static_backend_caps_body_and_unrestricted_reaches_loopback() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 1024];
+                let _ = sock.read(&mut buf).await;
+                let body = "x".repeat(4096);
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}/");
+        let mut be = StaticBackend::unrestricted("gctrl-test").unwrap();
+        assert_eq!(be.render(&url).await.unwrap().html.len(), 4096);
+        be.body_cap = 1024;
+        assert!(matches!(
+            be.render(&url).await,
+            Err(NetError::BodyTooLarge { cap: 1024 })
+        ));
+    }
+
+    #[tokio::test]
+    async fn kernel_backend_refuses_file_urls() {
+        let be = KernelBrowserBackend::new("http://127.0.0.1:1", None).unwrap();
+        assert!(matches!(
+            be.render("file:///etc/passwd").await,
+            Err(NetError::Blocked { .. })
+        ));
+        assert!(matches!(
+            be.render("http://127.0.0.1:4318/api/schedules").await,
+            Err(NetError::Blocked { .. })
+        ));
     }
 }

@@ -4332,6 +4332,7 @@ async fn vault_sync_status(
 fn net_error_status(e: &gctrl_net::NetError) -> StatusCode {
     match e {
         gctrl_net::NetError::MissingApiKey { .. } => StatusCode::SERVICE_UNAVAILABLE,
+        gctrl_net::NetError::Blocked { .. } => StatusCode::FORBIDDEN,
         gctrl_net::NetError::BackendError { status, .. } if *status >= 400 && *status < 500 => {
             StatusCode::from_u16(*status).unwrap_or(StatusCode::BAD_GATEWAY)
         }
@@ -4535,6 +4536,26 @@ struct DiscordSendBody {
     content: String,
 }
 
+/// Largest response body read from Telegram or Discord.
+const MESSAGING_BODY_CAP_BYTES: usize = 1024 * 1024;
+
+/// Largest response body read from an LLM upstream.
+const LLM_BODY_CAP_BYTES: usize = 32 * 1024 * 1024;
+
+/// Read an upstream body up to `cap` bytes. Past the cap, or on a read
+/// error, the text says so instead of carrying the body.
+async fn capped_text(resp: reqwest::Response, cap: usize) -> String {
+    gctrl_net::guard::read_text_capped(resp, cap)
+        .await
+        .unwrap_or_else(|e| format!("upstream body not read: {e}"))
+}
+
+/// Error text for a failed upstream request. The Telegram bot token and the
+/// Discord webhook token are part of the request URL, so the URL is dropped.
+fn upstream_error_text(provider: &str, e: reqwest::Error) -> String {
+    format!("{provider} request failed: {}", e.without_url())
+}
+
 fn messaging_upstream_status(status: reqwest::StatusCode) -> StatusCode {
     match status.as_u16() {
         429 => StatusCode::TOO_MANY_REQUESTS,
@@ -4564,7 +4585,7 @@ async fn telegram_send(
     match state.http_client.post(&url).json(&payload).send().await {
         Ok(resp) => {
             let status = resp.status();
-            let text = resp.text().await.unwrap_or_default();
+            let text = capped_text(resp, MESSAGING_BODY_CAP_BYTES).await;
             if status.is_success() {
                 let parsed: serde_json::Value =
                     serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
@@ -4581,11 +4602,7 @@ async fn telegram_send(
                 (messaging_upstream_status(status), text).into_response()
             }
         }
-        Err(e) => (
-            StatusCode::BAD_GATEWAY,
-            format!("telegram request failed: {e}"),
-        )
-            .into_response(),
+        Err(e) => (StatusCode::BAD_GATEWAY, upstream_error_text("telegram", e)).into_response(),
     }
 }
 
@@ -4615,15 +4632,11 @@ async fn discord_send(
             if status.is_success() {
                 Json(serde_json::json!({ "ok": true })).into_response()
             } else {
-                let text = resp.text().await.unwrap_or_default();
+                let text = capped_text(resp, MESSAGING_BODY_CAP_BYTES).await;
                 (messaging_upstream_status(status), text).into_response()
             }
         }
-        Err(e) => (
-            StatusCode::BAD_GATEWAY,
-            format!("discord request failed: {e}"),
-        )
-            .into_response(),
+        Err(e) => (StatusCode::BAD_GATEWAY, upstream_error_text("discord", e)).into_response(),
     }
 }
 
@@ -4712,7 +4725,7 @@ async fn llm_messages(
                     .map(|s| ((*name).to_string(), s.to_string()))
             })
             .collect();
-            let text = resp.text().await.unwrap_or_default();
+            let text = capped_text(resp, LLM_BODY_CAP_BYTES).await;
             if status.is_success() {
                 match serde_json::from_str::<serde_json::Value>(&text) {
                     Ok(v) => Json(v).into_response(),
@@ -4733,7 +4746,7 @@ async fn llm_messages(
         }
         Err(e) => (
             StatusCode::BAD_GATEWAY,
-            format!("ai gateway request failed: {e}"),
+            format!("ai gateway request failed: {}", e.without_url()),
         )
             .into_response(),
     }
@@ -4792,7 +4805,7 @@ async fn llm_completions(
         return match req.json(&body).send().await {
             Ok(resp) => {
                 let status = resp.status();
-                let text = resp.text().await.unwrap_or_default();
+                let text = capped_text(resp, LLM_BODY_CAP_BYTES).await;
                 if status.is_success() {
                     gctrl_proxy::capture_oai_exchange(
                         &state.llm_capture,
@@ -4815,7 +4828,7 @@ async fn llm_completions(
             }
             Err(e) => (
                 StatusCode::BAD_GATEWAY,
-                format!("local llm request failed: {e}"),
+                format!("local llm request failed: {}", e.without_url()),
             )
                 .into_response(),
         };
@@ -4852,7 +4865,7 @@ async fn llm_completions(
     match req.json(&body).send().await {
         Ok(resp) => {
             let status = resp.status();
-            let text = resp.text().await.unwrap_or_default();
+            let text = capped_text(resp, LLM_BODY_CAP_BYTES).await;
             if status.is_success() {
                 gctrl_proxy::capture_oai_exchange(
                     &state.llm_capture,
@@ -4875,7 +4888,7 @@ async fn llm_completions(
         }
         Err(e) => (
             StatusCode::BAD_GATEWAY,
-            format!("ai gateway request failed: {e}"),
+            format!("ai gateway request failed: {}", e.without_url()),
         )
             .into_response(),
     }
@@ -4897,17 +4910,38 @@ fn llm_capture_header(headers: &HeaderMap, name: &str) -> Option<String> {
 #[derive(Deserialize)]
 struct RssPollBody {
     feed_url: String,
-    /// Absolute path to a vault root. Entries land under
+    /// Absolute path inside the board directory or a registered vault
+    /// mount. Entries land under
     /// `<vault_dir>/input/raw/<YYYY-MM-DD>--<slug>--<guid_hash8>.md`.
     vault_dir: String,
 }
+
+/// Largest feed body `/api/rss/poll` reads.
+const RSS_BODY_CAP_BYTES: usize = 10 * 1024 * 1024;
 
 async fn rss_poll(
     State(state): State<Arc<AppState>>,
     Json(body): Json<RssPollBody>,
 ) -> impl IntoResponse {
-    let bytes = match state.http_client.get(&body.feed_url).send().await {
-        Ok(r) => match r.bytes().await {
+    let vault = match confine_to_vault_dirs(&state, &body.vault_dir) {
+        Ok(d) => d,
+        Err(e) => return e.into_response(),
+    };
+    // Feeds are fetched like `/api/net/fetch`: http(s) to public addresses
+    // only, on the first request and every redirect, with a body cap.
+    let feed_url = match url::Url::parse(&body.feed_url) {
+        Ok(u) => u,
+        Err(e) => return (StatusCode::BAD_REQUEST, format!("feed_url: {e}")).into_response(),
+    };
+    if let Err(e) = gctrl_net::guard::check_url(&feed_url) {
+        return (StatusCode::FORBIDDEN, e.to_string()).into_response();
+    }
+    let client = match gctrl_net::guard::shared_public_client() {
+        Ok(c) => c,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    };
+    let bytes = match client.get(feed_url).send().await {
+        Ok(r) => match gctrl_net::guard::read_body_capped(r, RSS_BODY_CAP_BYTES).await {
             Ok(b) => b,
             Err(e) => {
                 return (
@@ -4920,7 +4954,7 @@ async fn rss_poll(
         Err(e) => {
             return (
                 StatusCode::BAD_GATEWAY,
-                format!("fetch feed: {e}"),
+                format!("fetch feed: {}", e.without_url()),
             )
                 .into_response()
         }
@@ -4933,7 +4967,6 @@ async fn rss_poll(
         }
     };
 
-    let vault = std::path::PathBuf::from(&body.vault_dir);
     let mut written: Vec<String> = Vec::new();
     let mut skipped: Vec<String> = Vec::new();
     let mut failed: Vec<serde_json::Value> = Vec::new();
@@ -6558,6 +6591,20 @@ Getting User settings...
             "unexpected status {}",
             resp.status()
         );
+    }
+
+    #[tokio::test]
+    async fn test_upstream_error_text_omits_url_secrets() {
+        // Port 1 on loopback refuses the connection, so `send` fails with an
+        // error that would otherwise carry the URL.
+        let err = reqwest::Client::new()
+            .post("http://127.0.0.1:1/botSECRET-TOKEN-123/sendMessage")
+            .send()
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("SECRET-TOKEN-123"));
+        let text = upstream_error_text("telegram", err);
+        assert!(!text.contains("SECRET-TOKEN-123"), "{text}");
     }
 
     async fn post_exec_status(uri: &str, body: serde_json::Value) -> StatusCode {

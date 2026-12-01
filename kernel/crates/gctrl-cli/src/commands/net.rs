@@ -8,9 +8,12 @@ use gctrl_net::{
 
 /// Fetch a single URL and print markdown to stdout.
 pub async fn fetch(url: &str, no_readability: bool, min_words: usize) -> Result<()> {
+    // The operator's own CLI may fetch loopback and LAN pages (a local dev
+    // server); the kernel's `/api/net/fetch` route never sets this.
     let opts = FetchOptions {
         readability: !no_readability,
         min_words,
+        allow_private_hosts: true,
         ..Default::default()
     };
 
