@@ -232,6 +232,8 @@ pub fn run() {
         ui::init(cx);
         menus::init(cx);
         Kernel::install(Arc::new(HttpKernel::from_env()), cx);
+        #[cfg(feature = "bench")]
+        crate::views::agents::bench::install(&args, cx);
 
         let status = StatusItem::install(windows::show_main, cx);
         let sidecar_slot = Arc::new(Mutex::new(None));

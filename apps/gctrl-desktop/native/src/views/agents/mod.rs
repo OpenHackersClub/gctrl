@@ -53,7 +53,7 @@ pub const POLL_EVERY: Duration = Duration::from_secs(5);
 pub const SPACE_SETTLE: Duration = Duration::from_millis(600);
 /// A lane with more runs than this renders its columns as `uniform_list`s.
 pub const VIRTUAL_LANE_RUNS: usize = 200;
-/// Hidden projects persist here, under the app's data dir. A new project
+/// Hidden projects persist here, in the app's state directory. A new project
 /// shows by default.
 const PREFS_FILE: &str = "agents-board.json";
 
@@ -68,7 +68,7 @@ fn prefs_path() -> Option<PathBuf> {
     if cfg!(test) {
         None
     } else {
-        Some(crate::app::data_dir().join(PREFS_FILE))
+        Some(crate::app::user_data_dir().join(PREFS_FILE))
     }
 }
 
