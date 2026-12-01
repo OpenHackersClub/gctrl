@@ -11,6 +11,7 @@
  * per the acceptance-fixture authoring rules in CLAUDE.md.
  */
 import { test, expect } from "./fixtures/test"
+import { kernelAuthHeaders } from "./fixtures/kernel-auth"
 
 const KERNEL_BASE = `http://localhost:${process.env.GCTRL_KERNEL_PORT ?? 14318}`
 
@@ -22,7 +23,7 @@ interface CreatedSchedule {
 async function createUserSchedule(name: string, cron = "0 */2 * * *"): Promise<CreatedSchedule> {
   const res = await fetch(`${KERNEL_BASE}/api/schedules`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...kernelAuthHeaders(KERNEL_BASE) },
     body: JSON.stringify({
       name,
       cron,
@@ -39,6 +40,7 @@ async function createUserSchedule(name: string, cron = "0 */2 * * *"): Promise<C
 async function deleteSchedule(idOrName: string): Promise<void> {
   await fetch(`${KERNEL_BASE}/api/schedules/${encodeURIComponent(idOrName)}`, {
     method: "DELETE",
+    headers: kernelAuthHeaders(KERNEL_BASE),
   })
 }
 
@@ -125,6 +127,7 @@ test.describe("Schedule page (/schedule) — M1b", () => {
       // not "the run succeeded".
       const fireRes = await fetch(`${KERNEL_BASE}/api/schedules/${name}/run`, {
         method: "POST",
+        headers: kernelAuthHeaders(KERNEL_BASE),
       })
       expect(fireRes.ok).toBeTruthy()
 

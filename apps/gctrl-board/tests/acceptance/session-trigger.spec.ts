@@ -13,6 +13,7 @@
  *      test should first fail (RED), then pass once the backend is done.
  */
 import { test, expect, dragIssueToColumn, selectProject } from "./fixtures/test"
+import { kernelAuthHeaders } from "./fixtures/kernel-auth"
 
 test.describe("Session Trigger from Board", () => {
   test.fixme(
@@ -73,9 +74,10 @@ test.describe("Session Trigger from Board", () => {
       // Reuse rule: while the Task is still non-terminal, re-promotion
       // MUST reuse the existing row. Exactly one Task linked to the Issue.
       // (Uses raw fetch until kernel test client exposes tasks listing.)
-      const tasks = await fetch(
-        `${process.env.PREVIEW_URL ?? "http://localhost:14318"}/api/tasks?issue_id=${issue.id}`
-      ).then((r) => r.json())
+      const base = process.env.PREVIEW_URL ?? "http://localhost:14318"
+      const tasks = await fetch(`${base}/api/tasks?issue_id=${issue.id}`, {
+        headers: kernelAuthHeaders(base),
+      }).then((r) => r.json())
       expect(Array.isArray(tasks) ? tasks.length : 0).toBe(1)
     }
   )

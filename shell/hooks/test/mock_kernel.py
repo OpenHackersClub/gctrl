@@ -4,7 +4,8 @@
 Usage: mock_kernel.py <port> <capture_file>
 
 POST /api/inbox/messages — appends the request body (one JSON object per
-line) to <capture_file> and replies 201 {"id": "..."}.
+line) to <capture_file>, the Authorization header (empty when absent) to
+<capture_file>.auth, and replies 201 {"id": "..."}.
 GET on any path replies 200 (used as a readiness probe).
 """
 
@@ -27,6 +28,8 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(length)
         with open(self.capture_file, "a") as f:
             f.write(body.decode("utf-8").replace("\n", " ") + "\n")
+        with open(self.capture_file + ".auth", "a") as f:
+            f.write(self.headers.get("Authorization", "") + "\n")
         self.send_response(201)
         self.send_header("Content-Type", "application/json")
         self.end_headers()

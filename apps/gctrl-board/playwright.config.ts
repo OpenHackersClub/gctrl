@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test"
+import { randomBytes } from "node:crypto"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -35,6 +36,14 @@ const MOCK_LLM_PORT = Number(process.env.MOCK_LLM_PORT ?? 14299)
 // invariant to stay under CF's free-tier rate limit — see fixtures/test.ts.
 const isRemote = !!process.env.PREVIEW_URL
 const isRemoteCDP = isRemote && !!process.env.CDP_ENDPOINT
+
+// Local mode: one kernel API token per run. The test kernel, the Vite dev
+// proxy and the fixtures (fixtures/kernel-auth.ts) all read GCTRL_API_TOKEN;
+// workers inherit it, and `??=` keeps the value the runner chose when the
+// config is evaluated again inside a worker.
+if (!isRemote) {
+  process.env.GCTRL_API_TOKEN ??= randomBytes(32).toString("hex")
+}
 
 // In CI, use the pre-built kernel binary to avoid needing cargo/Rust toolchain.
 // Set GCTRL_KERNEL_BIN to the absolute path of the gctrl binary.

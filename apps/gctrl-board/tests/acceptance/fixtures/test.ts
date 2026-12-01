@@ -25,6 +25,7 @@ import { accessHeaders, accessOrigin } from "./access"
 // recycled worker would re-attempt the connect and cascade-429 for the
 // remainder of CF's rolling window.
 let cdpBrowser: Browser | undefined
+import { kernelAuthHeaders } from "./kernel-auth"
 import {
   KernelTestClient,
   uniqueProjectKey,
@@ -88,7 +89,7 @@ async function acquireKernelSession(
 ): Promise<KernelBrowserSession> {
   const res = await fetch(`${baseUrl}/api/browser/sessions`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...kernelAuthHeaders(baseUrl) },
     body: JSON.stringify({ ttlSeconds: 600 }),
   })
   if (!res.ok) {
@@ -106,7 +107,7 @@ async function releaseKernelSession(
 ): Promise<void> {
   await fetch(
     `${baseUrl}/api/browser/sessions/${encodeURIComponent(id)}`,
-    { method: "DELETE" }
+    { method: "DELETE", headers: kernelAuthHeaders(baseUrl) }
   ).catch(() => {})
 }
 
@@ -133,8 +134,10 @@ export const test = base.extend<BoardFixtures>({
         const baseUrl = `http://localhost:${port}`
         try {
           const sess = await acquireKernelSession(baseUrl)
+          // The session token rides in the endpoint's `?token=`; the
+          // header carries the kernel API token.
           cdpBrowser = await chromium.connectOverCDP(sess.cdpEndpoint, {
-            headers: { Authorization: `Bearer ${sess.token}` },
+            headers: kernelAuthHeaders(sess.cdpEndpoint),
           })
           process.stderr.write(
             `[browser-backend=kernel] attached to session ${sess.id}\n`
