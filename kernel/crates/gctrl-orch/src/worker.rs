@@ -190,7 +190,7 @@ impl Worker {
         let comment = BoardComment {
             id: format!("cmt-{}", uuid::Uuid::new_v4()),
             issue_id: issue_id.to_string(),
-            author_id: "orch".into(),
+            author_id: BoardComment::ORCH_AUTHOR_ID.into(),
             author_name: "gctrld-orch".into(),
             author_type: "agent".into(),
             body: full,

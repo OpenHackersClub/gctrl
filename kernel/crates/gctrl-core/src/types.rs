@@ -694,6 +694,20 @@ pub struct BoardComment {
     pub session_id: Option<String>,
 }
 
+impl BoardComment {
+    /// Author of the dispatch comment, which carries the brief orch hands an
+    /// agent. The kernel's comment route accepts this author only on the
+    /// dispatch path and sets its `author_type` itself.
+    pub const DISPATCH_AUTHOR_ID: &'static str = "gctrl-dispatch";
+    /// Author of the orchestrator's own run comments, written in-process.
+    pub const ORCH_AUTHOR_ID: &'static str = "orch";
+
+    /// True for a dispatch comment: the only comment orch reads a brief from.
+    pub fn is_dispatch(&self) -> bool {
+        self.author_id == Self::DISPATCH_AUTHOR_ID && self.author_type == "agent"
+    }
+}
+
 // --- Persona (Kernel Extension) ---
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -162,6 +162,15 @@ Task IDs are project-keyed `<ISSUE_ID>.T<N>` (see [implementation/kernel/session
 
 Re-dragging an Issue whose latest Task is **`Released`** (terminal) creates a **new** Task with the next `.T<N>` ordinal. A drag while a non-terminal Task already exists reuses that Task, so rapid re-drags stay idempotent.
 
+### The agent's brief
+
+After the move, the board client posts the **dispatch comment** to `POST /api/board/issues/:id/comment` with `author_id: "gctrl-dispatch"`: the persona prompts under `## Agent: <name>` headers plus prior-work context. orch hands the agent the freshest dispatch comment as its brief, or a title-and-description fallback when there is none (`kernel/crates/gctrl-orch/src/prompt.rs`).
+
+1. Only a dispatch comment is a brief. A comment from any other author never replaces it, whatever its header or `author_type`: hand-off notes (which also use `## Agent:` headers), review findings and orch's own run output stay comments.
+2. The comment route accepts the `gctrl-dispatch` author only on the dispatch path: the Issue is `in_progress`, and no dispatch comment has been posted since its latest move to `in_progress` (409 otherwise). Each move to `in_progress` therefore takes one brief, and a later comment cannot swap it.
+3. The server sets the dispatch comment's `author_name` and `author_type` (`agent`). The `orch` author is reserved for the orchestrator's in-process writes (403). Any other comment keeps its client-supplied author, and `author_type` is `human` or `agent` (400 otherwise).
+4. The kernel API has no per-client identity, so a client holding the API token can still perform a move and post the brief that follows it. Separating the board UI from agents needs a credential per client.
+
 ### Future routes (Slice 2+)
 
 - `POST /api/sessions` — explicit manual dispatch (bypasses the board flow).

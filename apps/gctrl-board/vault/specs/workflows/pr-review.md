@@ -64,7 +64,7 @@ Post a comment on the linked Issue when:
 
 ### Comment shape
 
-Handoff comments SHOULD use a `## Agent: <name>` header so the orchestrator and board UI can group them. Body conventions:
+Handoff comments SHOULD use a `## Agent: <name>` header so the board UI can group them. A handoff comment stays a comment: orch takes an agent's brief only from the dispatch comment (see [session-trigger-from-board.md § The agent's brief](../../../../../vault/specs/architecture/session-trigger-from-board.md#the-agents-brief)). Body conventions:
 
 ```markdown
 ## Agent: opencode (gemma-3-26b)
