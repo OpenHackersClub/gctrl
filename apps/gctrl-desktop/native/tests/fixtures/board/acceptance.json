@@ -1,0 +1,35 @@
+{
+  "checks": [
+    {
+      "check_idx": 0,
+      "command": "true",
+      "created_at": "2026-12-01T08:52:11.413016Z",
+      "id": "acc-eb04473d-f953-4380-9334-c2b24617fe5f",
+      "issue_id": "SMP-1",
+      "kind": "shell",
+      "last_run_at": null,
+      "last_session_id": null,
+      "output": null,
+      "status": "pending",
+      "updated_at": "2026-12-01T08:52:11.413016Z"
+    },
+    {
+      "check_idx": 1,
+      "command": "cargo test login",
+      "created_at": "2026-12-01T08:52:11.413016Z",
+      "id": "acc-553877a0-4ae7-4e78-9e16-c028698726f4",
+      "issue_id": "SMP-1",
+      "kind": "test",
+      "last_run_at": null,
+      "last_session_id": null,
+      "output": null,
+      "status": "pending",
+      "updated_at": "2026-12-01T08:52:11.413016Z"
+    }
+  ],
+  "failed": 0,
+  "passed": 0,
+  "pending": 2,
+  "running": 0,
+  "total": 2
+}

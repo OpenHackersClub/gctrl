@@ -1,0 +1,12 @@
+[
+  {
+    "author_id": "web-user",
+    "author_name": "Web UI",
+    "author_type": "human",
+    "body": "Started on the form. See `login.rs`.",
+    "created_at": "2026-12-01T08:52:11.440252Z",
+    "id": "8b7d758f-379f-4b88-9d51-e762351936db",
+    "issue_id": "SMP-1",
+    "session_id": null
+  }
+]

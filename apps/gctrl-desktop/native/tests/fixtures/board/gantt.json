@@ -1,0 +1,47 @@
+{
+  "issues": [
+    {
+      "assignee_id": null,
+      "assignee_name": null,
+      "assignee_type": null,
+      "due_date": "2026-12-10",
+      "id": "SMP-2",
+      "parent_id": null,
+      "priority": "low",
+      "project_id": "3e5eae34-21f0-4dea-a94a-658fc41cf6d8",
+      "start_date": null,
+      "status": "backlog",
+      "title": "Write the release notes"
+    },
+    {
+      "assignee_id": "engineer",
+      "assignee_name": "Engineer",
+      "assignee_type": "agent",
+      "due_date": "2026-12-05",
+      "id": "SMP-1",
+      "parent_id": null,
+      "priority": "high",
+      "project_id": "3e5eae34-21f0-4dea-a94a-658fc41cf6d8",
+      "start_date": "2026-12-01",
+      "status": "in_progress",
+      "title": "Add the login form"
+    },
+    {
+      "assignee_id": null,
+      "assignee_name": null,
+      "assignee_type": null,
+      "due_date": null,
+      "id": "SMP-3",
+      "parent_id": null,
+      "priority": "none",
+      "project_id": "3e5eae34-21f0-4dea-a94a-658fc41cf6d8",
+      "start_date": null,
+      "status": "backlog",
+      "title": "Profile the start-up path"
+    }
+  ],
+  "range": {
+    "max": "2026-12-10",
+    "min": "2026-12-01"
+  }
+}
