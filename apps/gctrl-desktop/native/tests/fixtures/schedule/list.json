@@ -1,0 +1,30 @@
+{
+  "schedules": [
+    {
+      "app_id": null,
+      "body_json": null,
+      "command": null,
+      "created_at": "2026-06-08T03:26:46.132269+00:00",
+      "cron": "0 0 4 * * *",
+      "cwd": null,
+      "enabled": true,
+      "env_keys": null,
+      "failure_count": 10,
+      "headers_json": null,
+      "health": "green",
+      "id": "00000000-0000-4000-8000-000000000001",
+      "last_error": null,
+      "last_response": "{\"deleted\":0}",
+      "last_run_at": "2026-12-01T04:00:13.585652+00:00",
+      "last_status": 200,
+      "name": "maintenance.prune",
+      "next_run_at": "2026-12-02T04:00:00+00:00",
+      "run_count": 161,
+      "target_kind": "http",
+      "target_method": "DELETE",
+      "target_url": "http://127.0.0.1:4318/api/example/prune",
+      "timeout_secs": 60,
+      "updated_at": "2026-12-01T04:00:13.586698+00:00"
+    }
+  ]
+}
