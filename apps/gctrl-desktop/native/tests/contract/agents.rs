@@ -5,6 +5,7 @@ use super::support;
 use gctrl_desktop::kernel::api::agents::{
     AgentRun, AgentRunsResponse, Harness, InboxMessage, LiveStatus, MacosSpace, RunState,
 };
+use gctrl_desktop::views::agents::lanes::{Column, build_lanes, needs_you_session_ids};
 
 #[test]
 fn list_decodes_runs_hidden_counts_and_links() {
@@ -54,14 +55,24 @@ fn run_detail_decodes_the_session_map() {
 }
 
 #[test]
-fn pending_requests_decode() {
+fn pending_requests_decode_and_feed_needs_you() {
     let msgs: Vec<InboxMessage> = support::decode("agents", "inbox_pending.json");
     assert_eq!(msgs.len(), 2);
     assert!(
         msgs.iter()
             .all(|m| m.status == "pending" && m.requires_action)
     );
-    assert!(msgs.iter().all(|m| m.context.contains_key("session_id")));
+
+    let list: AgentRunsResponse = support::decode("agents", "list.json");
+    // Before the first message expires.
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-01T08:30:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let needs = needs_you_session_ids(&msgs, now);
+    assert!(needs.contains(&list.runs[0].native_id));
+    let lanes = build_lanes(&list.runs, &needs);
+    let web = lanes.iter().find(|l| l.project_key == "web").unwrap();
+    assert_eq!(web.column(Column::NeedsYou).len(), 1);
 }
 
 #[test]
