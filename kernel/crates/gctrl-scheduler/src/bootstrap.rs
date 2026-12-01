@@ -78,7 +78,9 @@ pub fn build_gc_row(cfg: &SchedulerConfig) -> Schedule {
         .map(|dt| dt.to_rfc3339());
     // The target URL is the daemon's own loopback prune route. Hard-
     // coded to localhost — same constraint as the host-allowlist
-    // middleware applied to all `:4318` routes.
+    // middleware applied to all `:4318` routes. The runner attaches the
+    // daemon's API token because the URL names its own port
+    // (`SchedulerConfig::kernel_self`).
     //
     // `before=` is computed **per fire** by the runner; for the row we
     // park a placeholder that the runner mutates at fire time. Until

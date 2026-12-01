@@ -78,6 +78,8 @@ hudsucker = "0.24"
 
 # Hashing
 sha2 = "0.10"
+hmac = "0.12"
+subtle = "2"
 
 # URL parsing
 url = "2"

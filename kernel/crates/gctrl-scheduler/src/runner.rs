@@ -174,12 +174,25 @@ impl ScheduleRunner {
         if let Some(body) = &sched.body_json {
             req = req.json(body);
         }
+        let kernel_token = self
+            .config
+            .kernel_self
+            .as_ref()
+            .and_then(|k| k.token_for(&sched.target_url));
         if let Some(headers) = sched.headers_json.as_ref().and_then(|v| v.as_object()) {
             for (k, v) in headers {
+                // A row cannot replace the daemon's own credential on a
+                // self-targeted call.
+                if kernel_token.is_some() && k.eq_ignore_ascii_case("authorization") {
+                    continue;
+                }
                 if let Some(s) = v.as_str() {
                     req = req.header(k, s);
                 }
             }
+        }
+        if let Some(token) = kernel_token {
+            req = req.bearer_auth(token);
         }
         match req.send().await {
             Ok(mut resp) => {

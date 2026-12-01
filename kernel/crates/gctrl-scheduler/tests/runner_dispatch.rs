@@ -80,6 +80,63 @@ async fn runner_fires_due_schedule_and_records_outcome() {
     drop(mock); // verifies `expect(1)`.
 }
 
+/// A schedule that targets the daemon's own loopback port carries the API
+/// token; a schedule aimed anywhere else does not, and a row cannot swap in
+/// its own `Authorization` on a self-targeted call.
+#[tokio::test]
+async fn runner_sends_kernel_token_only_to_its_own_port() {
+    use wiremock::matchers::header;
+
+    let kernel = MockServer::start().await;
+    let other = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/self"))
+        .and(header("authorization", "Bearer kernel-secret"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&kernel)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/hook"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&other)
+        .await;
+
+    let store = Arc::new(SqliteStore::open(":memory:").unwrap());
+    let mut self_row = make_due_schedule(&format!("{}/api/self", kernel.uri()));
+    self_row.headers_json = Some(serde_json::json!({ "Authorization": "Bearer row-supplied" }));
+    store.create_schedule(&self_row).unwrap();
+    let mut other_row = make_due_schedule(&format!("{}/hook", other.uri()));
+    other_row.name = "test.other".into();
+    store.create_schedule(&other_row).unwrap();
+
+    let cfg = SchedulerConfig {
+        kernel_self: Some(gctrl_core::KernelSelfAuth {
+            port: kernel.address().port(),
+            token: "kernel-secret".into(),
+        }),
+        ..SchedulerConfig::default()
+    };
+    let runner = ScheduleRunner::new(Arc::clone(&store), cfg);
+    assert_eq!(runner.tick().await.unwrap(), 2);
+
+    let hits = other.received_requests().await.unwrap();
+    assert_eq!(hits.len(), 1);
+    assert!(
+        hits[0].headers.get("authorization").is_none(),
+        "the kernel token must not reach another target"
+    );
+    assert_eq!(
+        store
+            .get_schedule(&self_row.id)
+            .unwrap()
+            .unwrap()
+            .last_status,
+        Some(200)
+    );
+}
+
 #[tokio::test]
 async fn runner_records_failure_on_5xx() {
     let mock = MockServer::start().await;

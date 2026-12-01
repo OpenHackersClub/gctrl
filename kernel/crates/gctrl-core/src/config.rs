@@ -323,6 +323,47 @@ pub struct SchedulerConfig {
     /// Set very high to disable.
     #[serde(default = "default_run_warn_row_count")]
     pub run_warn_row_count: u32,
+    /// The daemon's own port and API token. `http` schedules whose target is
+    /// this port on a loopback host carry the token; every other target gets
+    /// none. Set by the daemon at startup, never read from or written to a
+    /// config file.
+    #[serde(skip)]
+    pub kernel_self: Option<KernelSelfAuth>,
+}
+
+/// The daemon's own listening port plus its API token, for in-process
+/// callers that send requests back to the daemon over HTTP.
+#[derive(Clone, PartialEq, Eq)]
+pub struct KernelSelfAuth {
+    pub port: u16,
+    pub token: String,
+}
+
+impl std::fmt::Debug for KernelSelfAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KernelSelfAuth")
+            .field("port", &self.port)
+            .field("token", &"<redacted>")
+            .finish()
+    }
+}
+
+impl KernelSelfAuth {
+    /// The token to send to `url`, when `url` is plain `http` to a loopback
+    /// host on the daemon's own port.
+    pub fn token_for(&self, url: &str) -> Option<&str> {
+        let rest = url.strip_prefix("http://")?;
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        if authority.contains('@') {
+            return None;
+        }
+        let (host, port) = match authority.rsplit_once(':') {
+            Some((h, p)) if !h.is_empty() && !p.contains(']') => (h, p.parse::<u16>().ok()?),
+            _ => (authority, 80),
+        };
+        (port == self.port && crate::api_token::is_loopback_host(host))
+            .then_some(self.token.as_str())
+    }
 }
 
 fn default_run_retention_days() -> u32 {
@@ -344,6 +385,7 @@ impl Default for SchedulerConfig {
             exec_allowed_programs: Vec::new(),
             run_retention_days: default_run_retention_days(),
             run_warn_row_count: default_run_warn_row_count(),
+            kernel_self: None,
         }
     }
 }
@@ -448,6 +490,33 @@ mod tests {
         let parsed: SchedulerConfig = serde_json::from_str(legacy).unwrap();
         assert_eq!(parsed.run_retention_days, 90);
         assert_eq!(parsed.run_warn_row_count, 100_000);
+    }
+
+    #[test]
+    fn kernel_self_token_only_for_own_loopback_port() {
+        let auth = KernelSelfAuth {
+            port: 4318,
+            token: "secret-token".into(),
+        };
+        for url in [
+            "http://127.0.0.1:4318/api/schedules/runs?before=x",
+            "http://localhost:4318/api",
+            "http://[::1]:4318/api",
+        ] {
+            assert_eq!(auth.token_for(url), Some("secret-token"), "{url}");
+        }
+        for url in [
+            "http://127.0.0.1:4319/v1/chat/completions",
+            "https://127.0.0.1:4318/api",
+            "http://example.com:4318/api",
+            "http://127.0.0.1.example.com:4318/api",
+            "http://user@127.0.0.1:4318/api",
+            "http://127.0.0.1/api",
+        ] {
+            assert_eq!(auth.token_for(url), None, "{url}");
+        }
+        assert!(!format!("{auth:?}").contains("secret-token"));
+        assert!(SchedulerConfig::default().kernel_self.is_none());
     }
 
     #[test]

@@ -42,8 +42,12 @@ fn render_acceptance_section(
     s.push_str(&format!(
         "Run each check below and report the result by POSTing to:\n\
          `{url}/api/board/issues/{id}/acceptance/checks/<IDX>`\n\n\
-         Body: `{{\"status\":\"pass\"|\"fail\",\"output\":\"<trimmed stdout/stderr>\"}}`\n\n",
+         Body: `{{\"status\":\"pass\"|\"fail\",\"output\":\"<trimmed stdout/stderr>\"}}`\n\n\
+         Header: `Authorization: Bearer <token>`, where the token is `${env}` when set, \
+         else the contents of `{token_path}`.\n\n",
         id = issue.id,
+        env = gctrl_core::api_token::API_TOKEN_ENV,
+        token_path = gctrl_core::api_token::api_token_path().display(),
     ));
     for check in checks {
         s.push_str(&format!(
@@ -184,6 +188,9 @@ mod tests {
         assert!(out.contains("/api/board/issues/BACK-1/acceptance/checks/<IDX>"));
         assert!(out.contains("- [0] shell: curl :8080/health → 200"));
         assert!(out.contains("- [1] test: pnpm test foo.test.ts"));
+        assert!(out.contains("Authorization: Bearer <token>"));
+        assert!(out.contains("$GCTRL_API_TOKEN"));
+        assert!(out.contains("api-token`"));
     }
 
     #[test]

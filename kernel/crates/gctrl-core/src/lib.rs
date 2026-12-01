@@ -1,4 +1,5 @@
 pub mod acceptance;
+pub mod api_token;
 pub mod app_install;
 pub mod app_manifest;
 pub mod capabilities;

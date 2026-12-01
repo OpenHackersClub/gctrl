@@ -1,16 +1,11 @@
 //! Host header allowlist middleware.
 //!
-//! Defeats DNS rebinding attacks against the kernel daemon. Even though the
-//! daemon binds `127.0.0.1` by default, a browser tab that resolves a
-//! controlled hostname to `127.0.0.1` can still issue requests against
-//! `:4318` from inside the same-origin sandbox. By checking that the
-//! `Host` header names a loopback identity, we reject those requests at
-//! the router boundary.
-//!
-//! This is a hard prerequisite for `target_kind: exec` in the scheduler — that
-//! primitive lets a caller run arbitrary commands as the daemon user, and
-//! `:4318` has no auth today. Until auth lands, host-allowlisting is the
-//! barrier between "rebound browser tab" and "RCE."
+//! Defeats DNS rebinding against the kernel daemon (`:4318`) and the LLM
+//! relay (`:4319`). Even though both bind `127.0.0.1` by default, a browser
+//! tab that resolves a controlled hostname to `127.0.0.1` can still issue
+//! requests against them as a same-origin page. Checking that the `Host`
+//! header names a loopback identity rejects those requests at the router
+//! boundary, before the bearer token check runs.
 //!
 //! Allowed hosts: `localhost`, `127.0.0.1`, `[::1]`, `::1`, plus any of those
 //! followed by a port. Anything else returns 403.

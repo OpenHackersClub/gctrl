@@ -412,6 +412,14 @@ async fn run_now(
         if let Some(b) = &sched.body_json {
             req = req.json(b);
         }
+        if let Some(token) = state
+            .cfg
+            .kernel_self
+            .as_ref()
+            .and_then(|k| k.token_for(&sched.target_url))
+        {
+            req = req.bearer_auth(token);
+        }
         match req.send().await {
             Ok(mut r) => {
                 let st = r.status().as_u16() as i64;

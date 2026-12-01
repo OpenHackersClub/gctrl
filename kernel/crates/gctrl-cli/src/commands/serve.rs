@@ -7,6 +7,7 @@ use gctrl_proxy::{Capture, CaptureConfig, LlmRelay, RelayConfig};
 use gctrl_scheduler::ScheduleRunner;
 use gctrl_storage::{DuckDbStore, SqliteStore};
 
+use super::api_auth::{self, TokenSource};
 use super::cors_middleware;
 use super::host_allowlist_middleware;
 use super::watch;
@@ -47,6 +48,21 @@ pub async fn run(
     proxy_enabled: bool,
     relay: Option<RelayOpts>,
 ) -> Result<()> {
+    let token_path = gctrl_core::api_token::api_token_path();
+    let (api_token, token_source) = api_auth::resolve_server_token(
+        std::env::var(gctrl_core::api_token::API_TOKEN_ENV).ok(),
+        &token_path,
+    )?;
+    match token_source {
+        TokenSource::Env => tracing::info!("API token: {}", gctrl_core::api_token::API_TOKEN_ENV),
+        TokenSource::FileCreated => {
+            tracing::info!(path = %token_path.display(), "API token: created")
+        }
+        TokenSource::FileLoaded => {
+            tracing::info!(path = %token_path.display(), "API token: loaded")
+        }
+    }
+
     let store = Arc::new(DuckDbStore::open(db_path)?);
 
     // SQLite for board/inbox/persona — co-located with DuckDB
@@ -106,7 +122,13 @@ pub async fn run(
     // Spawn the scheduler runner. Defaults: 30s poll, 16 jobs/tick, 60s
     // timeout, exec disabled. Operators opt into exec by setting env
     // variables — config-file parsing is a separate work item.
-    let scheduler_config = scheduler_config_from_env();
+    let mut scheduler_config = scheduler_config_from_env();
+    // `http` schedules that call back into this daemon (the run-history GC
+    // routine, app callbacks) carry the token; other targets never see it.
+    scheduler_config.kernel_self = Some(gctrl_core::KernelSelfAuth {
+        port,
+        token: api_token.as_str().to_string(),
+    });
     if scheduler_config.exec_enabled {
         if scheduler_config.exec_allowed_programs.is_empty() {
             tracing::warn!(
@@ -161,7 +183,13 @@ pub async fn run(
             session_header: "x-session-id".to_string(),
             service_header: "x-service-name".to_string(),
         };
+        // Same loopback guard as the kernel router plus the API token. The
+        // relay never forwards the caller's `Authorization` header upstream.
         let relay_router = LlmRelay::new(relay_cfg, capture).router();
+        let relay_router =
+            api_auth::require_token(relay_router, api_token.clone(), api_auth::relay_exempt);
+        let relay_router = host_allowlist_middleware::apply(relay_router);
+        let relay_router = cors_middleware::refuse_foreign_origins(relay_router);
         tracing::info!(
             "gctrl LLM relay listening on {relay_addr} → {}",
             opts.upstream
@@ -191,9 +219,13 @@ pub async fn run(
         vault_root,
         None, // honor GCTRL_STATE_DIR or platform default
     );
+    // Layer order, innermost first: token check, Host check, CORS. CORS sits
+    // outermost so a loopback page's preflight is answered and its 401s carry
+    // CORS headers; the Host check runs before the token check so a rebound
+    // hostname gets 403 whatever it sends.
+    let router = router.merge(api_auth::proof_router(api_token.clone()));
+    let router = api_auth::require_token(router, api_token, api_auth::kernel_exempt);
     let router = host_allowlist_middleware::apply(router);
-    // CORS sits outside the Host check so the browser preflight is answered
-    // before the rebinding guard rejects requests with mismatched Host.
     let router = cors_middleware::apply(router);
     let addr = format!("{host}:{port}");
     tracing::info!("gctrl OTel receiver listening on {addr}");
