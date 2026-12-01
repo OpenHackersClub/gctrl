@@ -1,0 +1,53 @@
+[package]
+name = "gctrl-desktop"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "gctrl desktop app on GPUI"
+
+# Its own workspace: the kernel workspace and its CI do not build it, because
+# GPUI needs full Xcode and the Metal toolchain.
+[workspace]
+
+[[bin]]
+name = "gctrl"
+path = "src/main.rs"
+
+[features]
+# Agents view reads runs from `--bench-fixture <file>` and prints READY/UPDATES
+# lines for apps/gctrl-desktop/bench/ui-runtime/run.py. Never in release bundles.
+bench = []
+
+[dependencies]
+gpui-kit = "=0.12.0"
+tray-icon = "0.27"
+muda = "0.22"
+ureq = { version = "3", default-features = false, features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+log = "0.4"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-service-management = "0.3"
+objc2-io-kit = "0.3"
+futures = "0.3"
+png = "0.18"
+libc = "0.2"
+objc2-core-foundation = "0.3"
+sha2 = "0.10"
+
+[dev-dependencies]
+gpui-kit = { version = "=0.12.0", features = ["test-support"] }
+tempfile = "3"
+
+[profile.release]
+debug = false
+lto = "thin"
+codegen-units = 4
+
+[profile.dev]
+# GPUI is slow unoptimized; optimize dependencies, keep the app crate fast to build.
+[profile.dev.package."*"]
+opt-level = 2
