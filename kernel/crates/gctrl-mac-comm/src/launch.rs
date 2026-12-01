@@ -342,10 +342,15 @@ mod tests {
         )));
         for shell in ["bash", "zsh"] {
             let script = format!("fake_harness() {{ printf '%s|' \"$#\" \"$@\"; }}; {command}");
-            let output = std::process::Command::new(shell)
+            let output = match std::process::Command::new(shell)
                 .args(["-c", &script])
                 .output()
-                .unwrap();
+            {
+                Ok(output) => output,
+                // zsh is the macOS login shell; a Linux CI runner may lack it.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound && shell != "bash" => continue,
+                Err(e) => panic!("{shell}: {e}"),
+            };
             assert!(output.status.success(), "{shell}");
             // Command substitution drops only the trailing newline.
             assert_eq!(
