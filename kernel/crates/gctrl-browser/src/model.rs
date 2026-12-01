@@ -126,11 +126,14 @@ pub struct SessionInfo {
     pub browser_version: String,
     pub status: SessionStatus,
     pub recording: RecordingOptions,
-    /// `ws://127.0.0.1:<port>/api/browser/sessions/<id>/cdp?token=...`
+    /// `ws://127.0.0.1:<port>/api/browser/sessions/<id>/cdp`. Only the
+    /// create response appends `?token=...`.
     pub cdp_endpoint: String,
-    /// Bearer token for the CDP attach. Also embedded in `cdp_endpoint` as
-    /// `?token=...` for client convenience.
-    pub token: String,
+    /// Bearer token for the CDP attach. Only the create response carries
+    /// it; list and get leave it out, so a reader of the session list
+    /// cannot attach to another caller's session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
     /// Frames dropped because the recorder broadcast channel was full.
     /// Best-effort counter, exposed for observability.
     #[serde(default)]

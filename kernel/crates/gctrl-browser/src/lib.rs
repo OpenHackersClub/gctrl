@@ -18,6 +18,7 @@
 pub mod cdp_proxy;
 pub mod config;
 pub mod error;
+pub mod guard;
 pub mod launcher;
 pub mod model;
 pub mod pool;
@@ -27,6 +28,7 @@ pub mod token;
 pub use cdp_proxy::{run_proxy, CdpFrame, FrameDirection, FRAME_TAP_CAPACITY};
 pub use config::BrowserConfig;
 pub use error::BrowserError;
+pub use guard::{is_loopback_origin, screen_client_frame};
 pub use launcher::{Launcher, LaunchedChromium, MockLauncher, RealLauncher};
 pub use model::{
     RecordingOptions, SessionId, SessionInfo, SessionOptions, SessionStatus, Viewport,

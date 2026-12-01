@@ -84,8 +84,8 @@ pub struct SessionInfo {
     pub browser_version: String,
     pub status: SessionStatus,
     pub recording: RecordingOptions,
-    pub cdp_endpoint: String,                // ws://127.0.0.1:4318/api/browser/sessions/<id>/cdp?token=...
-    pub token: String,                       // bearer; also embedded in cdp_endpoint
+    pub cdp_endpoint: String,                // ws://127.0.0.1:4318/api/browser/sessions/<id>/cdp; `?token=...` on create only
+    pub token: Option<String>,               // bearer; only the create response carries it
 }
 
 pub enum SessionStatus { Active, Releasing, Expired }
@@ -138,7 +138,8 @@ CDP gives arbitrary code execution against the page. The WS proxy MUST validate 
 
 - Tokens are random 32-byte URL-safe base64 strings, generated via `getrandom`.
 - Stored in-memory only (never written to DuckDB) — they expire when the session does.
-- Embedded in `cdp_endpoint` as `?token=...`. The upgrade request, like every kernel route, also carries the kernel API token in `Authorization: Bearer` ([shell/components.md § Authentication](../shell/components.md#authentication)), so the session token travels in the query string. The handler still reads a session token from `Authorization` when `?token=` is absent, but the kernel token check rejects that request first.
+- Returned once, in the `POST /api/browser/sessions` response: as `token` and embedded in `cdp_endpoint` as `?token=...`. `GET /api/browser/sessions` and `GET /api/browser/sessions/:id` omit both, so a reader of the session list cannot attach to another caller's session.
+- The upgrade request, like every kernel route, carries the kernel API token in `Authorization: Bearer` ([shell/components.md § Authentication](../shell/components.md#authentication)), so the session token travels in the query string. The handler still reads a session token from `Authorization` when `?token=` is absent, but the kernel token check rejects that request first.
 - On expiry / release, the token is invalidated and any active WS is closed with code `4001 session_expired`.
 
 ### CDP proxy
@@ -253,8 +254,8 @@ All routes live in `kernel/crates/gctrl-otel/src/browser_routes.rs`, mounted via
 |---|---|---|---|
 | `POST` | `/api/browser/sessions` | stub → `501 not_implemented` | Acquire a session; returns `SessionInfo` |
 | `DELETE` | `/api/browser/sessions/:id` | stub → `501` | Release immediately |
-| `GET` | `/api/browser/sessions` | stub → `200 []` | List active sessions |
-| `GET` | `/api/browser/sessions/:id` | stub → `404` | Get one session |
+| `GET` | `/api/browser/sessions` | stub → `200 []` | List active sessions, without tokens |
+| `GET` | `/api/browser/sessions/:id` | stub → `404` | Get one session, without its token |
 | `WS` | `/api/browser/sessions/:id/cdp` | stub → `501` | Token-gated CDP attach |
 | `GET` | `/api/browser/health` | implemented in PR1 | `{ chromiumVersion: null, activeSessions: 0, poolMax }` until L1 lands |
 
@@ -298,6 +299,9 @@ All routes live in `kernel/crates/gctrl-otel/src/browser_routes.rs`, mounted via
   "cdpEndpoint":    "ws://127.0.0.1:4318/api/browser/sessions/01HV…/cdp?token=…",
   "token":          "…"
 }
+
+// GET /api/browser/sessions/:id — the same fields without `token`, and
+// "cdpEndpoint": "ws://127.0.0.1:4318/api/browser/sessions/01HV…/cdp"
 ```
 
 ---
@@ -332,8 +336,14 @@ Env overrides (same prefix as other gctrl drivers):
 
 ## 6. Security
 
-- **127.0.0.1 only.** The kernel daemon already binds loopback. The CDP WS proxy MUST refuse upgrades from non-loopback origins even if a future config exposes the daemon — CDP = arbitrary RCE.
-- **Per-session bearer token** validated on every WS upgrade. Tokens never logged.
+- **127.0.0.1 only.** The kernel daemon already binds loopback. A WebSocket is not subject to CORS, so the CDP upgrade refuses any `Origin` header other than `http(s)://localhost`, `127.0.0.1` or `[::1]` on any port (`403 origin_not_allowed`), including `null`, `file://` and `app://`. CDP clients (Playwright, Puppeteer, chromiumoxide) send no `Origin` and pass.
+- **Per-session bearer token** validated on every WS upgrade, returned only by create. Tokens never logged.
+- **No local files through CDP.** The proxy screens each client command (`gctrl-browser/src/guard.rs`) and answers a refused one with a CDP error (`code -32000`, same `id` and `sessionId`) instead of relaying it:
+  - `Page.navigate`, `Target.createTarget`, `Network.loadNetworkResource`, and a URL override on `Fetch.continueRequest` or `Network.continueInterceptedRequest`, load only `http`, `https`, `data` and `about:blank` URLs (an empty `Target.createTarget` URL is `about:blank`). URLs are parsed with the WHATWG rules Chromium applies, so case, leading whitespace and embedded tabs do not hide a `file:` scheme.
+  - `DOM.setFileInputFiles` is refused; upload file contents (Playwright `setInputFiles` with buffers) instead of paths.
+  - A command wrapped in `Target.sendMessageToTarget` is screened the same way. A frame that is not JSON, repeats a key, or is a binary frame that is not UTF-8 JSON is refused.
+  - Chromium refuses renderer-initiated navigation to `file://` from any other scheme, so script in a page cannot reach local files once these browser-initiated paths are closed.
+- **Browser-level attach.** A session's WebSocket attaches to the Chromium browser target, because Playwright's `connectOverCDP` and Puppeteer's `connect` need it (`Target.setAutoAttach`, `Target.createBrowserContext`, `Browser.getVersion`); a page-level endpoint breaks them. A token holder can therefore reach every target in that Chromium, including other sessions' pages, and can set a download directory (`Browser.setDownloadBehavior`, which Playwright calls on every new context). Per-session `BrowserContext` isolation is [deferred](../../architecture/kernel/browser.md#identity-and-storage-isolation).
 - **No headed mode without display server.** PR1 returns `400 invalid_request` for `headed: true` if `DISPLAY` is unset; CI uses xvfb.
 - **No third-party origin reach by default.** When `gctrl-guardrails` lands a `BrowserDomainAllowlist` policy (out of scope here), the proxy will consult it before each `Network.requestWillBeSent` and abort disallowed requests via `Fetch.failRequest`. PR1 just hooks the policy; the policy itself is a follow-up.
 
