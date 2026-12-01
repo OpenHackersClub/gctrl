@@ -1,122 +1,93 @@
 # gctrl-desktop
 
-Electron-based macOS distribution for gctrl. Bundles the Rust kernel binary as a sidecar process inside a signed `.app`. macOS-first; Windows/Linux are out of scope for v1.
+The gctrl desktop app: a native macOS app in Rust on [GPUI](https://www.gpui.rs/). It renders the agents board, issue board, Gantt, analytics, schedule and settings views natively, owns the menu-bar status item and the `gctrl://` URL scheme, and supervises the bundled kernel sidecar. It reaches kernel state only through the kernel HTTP API on `127.0.0.1:4318`.
 
-See the canonical specs:
+Specs:
 
-- Architecture: [`vault/specs/architecture/apps/gctrl-desktop.md`](../../vault/specs/architecture/apps/gctrl-desktop.md)
-- Implementation: [`vault/specs/implementation/apps/desktop-electron.md`](../../vault/specs/implementation/apps/desktop-electron.md)
-
-## Status — assembled across the PR stack
-
-| Slice | Adds | PR |
-|---|---|---|
-| **#1+2** | Scaffold, kernel sidecar lifecycle, Electron main/preload/menu, dev-mode wiring | merged |
-| **#3+4** | `electron-builder` config, hardened-runtime entitlements, `@electron/notarize` afterSign, vanilla cargo + `lipo` universal2 binary, gctrl-board SPA bundled into the renderer slot, `electron-updater`, `release-mac.yml` CI workflow | this PR |
+- Architecture: [`vault/specs/architecture/apps/gctrl-desktop-gpui.md`](../../vault/specs/architecture/apps/gctrl-desktop-gpui.md)
+- Implementation: [`vault/specs/implementation/apps/desktop-gpui.md`](../../vault/specs/implementation/apps/desktop-gpui.md)
+- Decision record: [`vault/specs/architecture/apps/adr-desktop-gpui.md`](../../vault/specs/architecture/apps/adr-desktop-gpui.md)
 
 ## Layout
 
-```
-apps/gctrl-desktop/
-├── electron.vite.config.ts          # main + preload + renderer build targets
-├── build/
-│   ├── entitlements.mac.plist       # hardened-runtime entitlements
-│   └── notarize.cjs                 # electron-builder afterSign — @electron/notarize
-├── scripts/
-│   └── build-kernel-universal.sh    # vanilla cargo + lipo → universal2 kernel binary
-├── resources/
-│   └── kernel/                      # universal2 binary staged here for extraResources (gitignored)
-├── src/
-│   ├── main/                        # Electron main process (Node)
-│   │   ├── index.ts                 # app lifecycle, BrowserWindow, IPC, updater, Login Item
-│   │   ├── menu.ts                  # native macOS menu
-│   │   ├── kernel-sidecar.ts        # lifecycle — pure logic, port-injected
-│   │   ├── spawner.ts               # production Spawner (child_process.spawn)
-│   │   ├── scheduler.ts             # production Scheduler (globalThis.setTimeout)
-│   │   ├── health-check.ts          # singleton probe — defers to external gctrld
-│   │   ├── login-item.ts            # one-time macOS Login Item registration
-│   │   ├── paths.ts                 # kernel binary + data dir resolution
-│   │   ├── updater.ts               # auto-updater logic — port-injected
-│   │   └── __tests__/               # vitest unit tests
-│   ├── preload/
-│   │   └── index.ts                 # contextBridge — narrow desktop-only surface
-│   └── renderer/                    # placeholder; release replaces with gctrl-board's dist-web
-│       ├── index.html
-│       └── index.ts
-```
+| Path | Holds |
+| --- | --- |
+| `native/` | The app crate (`gctrl-desktop`, binary `gctrl`), its own Cargo workspace: `src/`, `tests/`, `Info.plist`, `entitlements.plist`, `assets/`, `rust-toolchain.toml` |
+| `native/scripts/bundle.sh` | Builds, signs, notarizes and packages `gctrl.app` |
+| `package.json` | `build.appId` and `build.productName`, which `bundle.sh` reads; pnpm scripts that call the crate |
+| `build/icon.png`, `build/icon.icns` | App icon; `scripts/build-icon.sh` regenerates the `.icns` |
+| `bench/ui-runtime/` | UI-runtime benchmark harness and its results |
 
-## Dev workflow
+## Requirements
 
-In separate terminals:
+- macOS 13 or later.
+- Full Xcode, selected with `xcode-select`; the Command Line Tools alone lack the SDK GPUI needs.
+- The Metal toolchain. If `xcrun metal --version` fails, run `xcodebuild -downloadComponent MetalToolchain`.
+- Rust 1.100.1, pinned in `native/rust-toolchain.toml` with both `apple-darwin` targets, `clippy` and `rustfmt`. `gpui-pre` 0.3.15 needs Rust 1.98 or later. Run `rustup toolchain install` in `native/` to install the pin. The kernel builds on the default toolchain at the repo root.
+- `node` on `PATH`, for `bundle.sh` to read `build.appId`.
+
+## Develop
+
+Start a kernel, then run a dev build of the app against it:
 
 ```sh
-# 1. Start the kernel daemon (writes to ~/.local/share/gctrl/)
-gctrl serve
-
-# 2. Start the gctrl-board Vite dev server (proxies /api → :4318)
-pnpm --filter gctrl-board dev
-
-# 3. Launch the desktop app — opens a window pointing at the dev URL above
-pnpm --filter gctrl-desktop dev
+gctrl serve                      # or ./dev.sh, which also starts the board SPA
+cd apps/gctrl-desktop/native
+cargo run                        # opens at /agents
+cargo run -- --route /schedule   # opens at another route
 ```
 
-Override the renderer URL if your gctrl-board dev server is on a different port:
+A dev build carries no bundled kernel, so it uses the kernel on `:4318`. Dev-build settings:
+
+| Variable | Effect |
+| --- | --- |
+| `GCTRL_KERNEL_URL` | Kernel base URL (default `http://127.0.0.1:4318`) |
+| `GCTRL_KERNEL_DEV_PATH` | A `gctrld` binary for the app to supervise as its sidecar |
+| `GCTRL_BOARD_DIR` | Vault directory for a kernel the app supervises; skips the stored choice and the folder picker |
+
+Dev builds never check for updates; `GCTRL_UPDATES=0` turns the check off in a packaged build.
+
+## Test and lint
 
 ```sh
-GCTRL_DESKTOP_DEV_URL=http://localhost:5174 pnpm --filter gctrl-desktop dev
+pnpm --filter gctrl-desktop test     # cd native && cargo test
+pnpm --filter gctrl-desktop lint     # cd native && cargo clippy --all-targets -- -D warnings
 ```
 
-The kernel sidecar is intentionally **not spawned in dev** — `pnpm dev` skips construction entirely. In packaged mode, the sidecar lifecycle probes `:4318/health` first and defers to any external daemon already there (a `brew`/`cargo gctrld serve` you left running, or another gctrl-desktop session) so two daemons never race for the port and the DuckDB writer lock. On first packaged launch, the .app also registers itself as a macOS Login Item via `app.setLoginItemSettings` so `gctrld` is up before any `gctrl://` click; subsequent launches respect a user who has unticked it in System Settings → General → Login Items.
+`cargo test` runs the pure-logic tests, the `#[gpui::test]` view tests against `FakeKernel`, and the contract tests in `native/tests/`.
+
+## Bundle
+
+```sh
+pnpm --filter gctrl-desktop build                           # bash native/scripts/bundle.sh (universal2)
+bash apps/gctrl-desktop/native/scripts/bundle.sh --arch native   # host architecture only, faster
+```
+
+`bundle.sh` writes `native/dist/gctrl.app`, `gctrl-<version>.dmg`, the update-feed zip `gctrl-<version>-mac.zip` and `latest.json`. The version comes from `native/Cargo.toml`.
+
+| Option or variable | Effect |
+| --- | --- |
+| `--arch native` | Build the app and kernel for the host architecture only |
+| `--skip-kernel` | Bundle no kernel; the app then needs a running kernel |
+| `GCTRL_KERNEL_BIN` | Bundle this prebuilt universal kernel instead of building one |
+| `CARGO_TARGET_DIR` | Cargo target directory for the app; the kernel builds in `$CARGO_TARGET_DIR-kernel` |
+| `GCTRL_SIGN_IDENTITY` | Developer ID Application identity; unset means an ad-hoc signature |
+| `APPLE_API_KEY`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | App Store Connect key; with a Developer ID identity, the bundle is notarized and stapled |
+
+An ad-hoc-signed bundle runs on the machine that built it but is not distributable and installs no updates. Signing setup and the CI secrets are in [desktop-gpui.md § Code Signing and Notarization](../../vault/specs/implementation/apps/desktop-gpui.md#code-signing-and-notarization).
+
+## Install
+
+The `/reinstall-mac-app` skill (`.claude/skills/reinstall-mac-app/SKILL.md`) builds with `--arch native`, smoke-tests the bundle, moves the installed app into a backup directory, copies the new one and relaunches it. By hand:
+
+```sh
+osascript -e 'tell application "/Applications/gctrl.app" to quit'
+mkdir -p ~/.local/share/gctrl/app-backups
+mv /Applications/gctrl.app ~/.local/share/gctrl/app-backups/gctrl-$(date -u +%Y%m%dT%H%M%SZ).app
+ditto apps/gctrl-desktop/native/dist/gctrl.app /Applications/gctrl.app
+open -a /Applications/gctrl.app
+```
 
 ## Release
 
-Local release flow (requires Apple Developer ID cert + App Store Connect API key in env):
-
-```sh
-pnpm --filter gctrl-desktop release:mac
-```
-
-Under the hood:
-
-1. `pnpm build:kernel` — vanilla cargo builds for `aarch64-apple-darwin` and `x86_64-apple-darwin` separately, then `lipo` fuses them into a universal2 binary at `resources/kernel/gctrl-kernel`.
-2. `pnpm build` — `electron-vite build` emits `out/main`, `out/preload`, `out/renderer` (placeholder).
-3. `pnpm build:renderer-spa` — builds `gctrl-board` and overwrites `out/renderer` with its production SPA bundle.
-4. `electron-builder --mac` — signs every binary in the `.app`, runs the `afterSign` hook to notarize via `notarytool`, staples the ticket, and emits a universal `.dmg` plus an `electron-updater` manifest under `release/`.
-
-### Required env vars
-
-| Var | Purpose |
-|---|---|
-| `CSC_LINK` | Base64-encoded `.p12` from Developer ID Application cert |
-| `CSC_KEY_PASSWORD` | Password for the `.p12` |
-| `APPLE_API_KEY` | Path to App Store Connect API key (`.p8`) |
-| `APPLE_API_KEY_ID` | Key ID from App Store Connect |
-| `APPLE_API_ISSUER` | Issuer ID (UUID) |
-| `APPLE_TEAM_ID` | 10-character Apple Team ID |
-
-When these are absent (e.g. local smoke build), `electron-builder` produces an unsigned `.app` and `notarize.cjs` self-skips with a clear log line. The artifact is **not distributable** in that mode but still verifies the bundling pipeline.
-
-### CI release workflow
-
-`.github/workflows/release-mac.yml` triggers on `v*` tags or via manual dispatch. Steps:
-
-1. Provision Node, pnpm, Rust toolchain (both `apple-darwin` targets), zig, `cargo-zigbuild`.
-2. Run the same `release:mac` flow.
-3. Verify Gatekeeper acceptance (`codesign --verify --deep`, `spctl -a -t exec`).
-4. Attach the `.dmg` to the GitHub Release for the tag.
-5. Publish the `electron-updater` manifest (`latest-mac.yml`) + DMG + blockmap to R2 if credentials are configured.
-
-Required GitHub Actions secrets for a fully signed release:
-
-- `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`
-- `APPLE_API_KEY_BASE64`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`, `APPLE_TEAM_ID`
-- `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT`, `R2_BUCKET` (optional — when absent, falls back to GitHub Releases)
-
-## Run tests
-
-```sh
-pnpm --filter gctrl-desktop test          # vitest — 25 unit tests
-pnpm --filter gctrl-desktop type-check    # tsc --noEmit
-pnpm --filter gctrl-desktop build         # electron-vite build (smoke; main + preload + renderer placeholder)
-pnpm --filter gctrl-desktop pack          # electron-builder --dir (smoke; no signing/notarization)
-```
+`.github/workflows/release-mac.yml` runs on `v*` tags and on manual dispatch. It runs `bundle.sh` with the Developer ID certificate and App Store Connect key from the repository secrets, attaches the DMG, zip and `latest.json` to the GitHub Release, and publishes the zip and `latest.json` to the update feed in R2. Without the signing secrets it produces an ad-hoc-signed smoke build and skips the feed.

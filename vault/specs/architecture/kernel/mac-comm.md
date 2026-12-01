@@ -72,7 +72,7 @@ graph TB
         UI["MessageDetail.tsx<br/>📍 Focus terminal"]
     end
 
-    subgraph Desktop["gctrl-desktop (Electron)"]
+    subgraph Desktop["gctrl-desktop (GPUI app)"]
         URL["LaunchServices URL handler<br/>gctrl://focus/* · gctrl://inbox/*"]
     end
 
@@ -127,7 +127,7 @@ sequenceDiagram
 
 | Channel | Used For | Why |
 |---|---|---|
-| **LaunchServices URL Schemes** (`CFBundleURLTypes` / `app.setAsDefaultProtocolClient`) | Routing `gctrl://...` clicks to gctrl-desktop | OS-level — works from any browser, embedded webview, or `open(1)`. No web-side bridging needed. |
+| **LaunchServices URL Schemes** (`CFBundleURLTypes` in `Info.plist`, delivered through GPUI's `on_open_urls`) | Routing `gctrl://...` clicks to gctrl-desktop | OS-level — works from any browser, embedded webview, or `open(1)`. No web-side bridging needed. |
 | **Apple Events / `osascript`** | Focusing iTerm2 sessions and Terminal.app tabs | Documented automation surface; supported by every major macOS terminal. Subprocess invocation (no string concat — argument-array form). |
 | **`UNUserNotificationCenter`** (M1) | Native banner with a "Focus" action button — fires the same `gctrl://` URL | Lets the user respond from outside the inbox UI. Modern API; no Info.plist key needed (prompt fires on first `requestAuthorization`). |
 | **`NSWorkspace.shared.open(_:)`** | Programmatic URL invocation from the driver (fallback when triggered server-side) | Standard Cocoa entry-point; respects user's default-app mappings. |
@@ -215,54 +215,38 @@ Only the following paths are accepted; everything else is dropped with a debug l
 
 ### Registration (gctrl-desktop)
 
-**Info.plist (electron-builder `extendInfo`):**
+**`Info.plist` (`apps/gctrl-desktop/native/Info.plist`):**
 
-```yaml
-mac:
-  extendInfo:
-    CFBundleURLTypes:
-      - CFBundleURLName: gctrl
-        CFBundleURLSchemes: [gctrl]
-        CFBundleTypeRole: Viewer
-    NSAppleEventsUsageDescription: >
-      gctrl uses Apple Events to focus the terminal session that issued
-      a permission request from your inbox.
-    # Per-target rationale strings — required for non-generic TCC prompts on
-    # Sequoia/Ventura, especially under MDM. The OS shows the matching
-    # rationale when the user is prompted to allow control of each app.
-    NSAppleEventsUsageDescriptionTargets:
-      com.googlecode.iterm2: >
-        gctrl uses Apple Events to bring the iTerm2 window that issued
-        an agent permission request to the front.
-      com.apple.Terminal: >
-        gctrl uses Apple Events to bring the Terminal.app tab that
-        issued an agent permission request to the front.
-    # NOTE: NSUserNotificationsUsageDescription is intentionally omitted —
-    # UNUserNotificationCenter prompts on requestAuthorization() and that
-    # API only ships in M1.
+```xml
+<key>CFBundleURLTypes</key>
+<array>
+  <dict>
+    <key>CFBundleURLName</key>
+    <string>gctrl</string>
+    <key>CFBundleURLSchemes</key>
+    <array>
+      <string>gctrl</string>
+    </array>
+  </dict>
+</array>
+<key>NSAppleEventsUsageDescription</key>
+<string>gctrl uses Apple Events to focus and open the terminal sessions your agents run in.</string>
 ```
 
-**Runtime handler (`apps/gctrl-desktop/src/main/index.ts`):**
+LaunchServices registers the scheme from the installed bundle; the app makes no registration call at runtime. The plist declares one Apple Events rationale for every target and no per-target `NSAppleEventsUsageDescriptionTargets` strings. `NSUserNotificationsUsageDescription` is omitted: `UNUserNotificationCenter` prompts on `requestAuthorization()`, and that API ships only in M1.
 
-```ts
-app.setAsDefaultProtocolClient("gctrl")
+**Runtime handler (`apps/gctrl-desktop/native/src/platform/url_scheme.rs`):**
 
-app.on("open-url", (event, url) => {
-  event.preventDefault()
-  void handleGctrlUrl(url) // strict allowlist; rejects everything else
-})
-```
+GPUI's `on_open_urls` callback (`src/app.rs`) queues every URL macOS delivers, including URLs that arrive before launch finishes. `url_scheme::dispatch` matches each one against the allowlist regexes above, as a raw string, then:
 
-`handleGctrlUrl` parses with the allowlist regexes above, then:
+- `gctrl://focus/...` → `POST http://127.0.0.1:4318/api/comm/focus` on the background executor; a failed request is logged with the kernel's error.
+- `gctrl://inbox/...` → opens `/agents` in the most recently focused window. The inbox view is deprecated ([gctrl-desktop-gpui.md § Native Integration](../apps/gctrl-desktop-gpui.md#native-integration)).
+- Anything else → dropped with a debug log line. No shell-out, no eval, no fallback.
 
-- `gctrl://focus/...` → `POST http://127.0.0.1:4318/api/comm/focus`. Surface kernel response (incl. `reason: "remote_session"` etc.) via existing in-app toast.
-- `gctrl://inbox/...` → focus/raise the BrowserWindow and route the SPA to the matching path.
-- Anything else → `console.debug("[gctrl] dropped url", url)`. No shell-out, no eval, no fallback.
-
-### Why route through the kernel (not osascript directly from Electron)
+### Why route through the kernel (not osascript directly from the desktop app)
 
 - Single place for validation, rate-limiting, audit (OTel spans), and the automation entitlement.
-- The Electron app and the Rust daemon could each acquire the iTerm2 automation grant; the spec mandates **only the daemon** does the actual `osascript` invocation. This narrows the attack surface: a compromised renderer cannot directly drive AppleScript.
+- The desktop app and the Rust daemon could each acquire the iTerm2 automation grant; the spec mandates **only the daemon** does the actual `osascript` invocation. The app contains no AppleScript code path, so the kernel's validated one is the only route to iTerm2 and Terminal.
 - Future URL handlers (a tiny Swift helper, `open(1)` from a script) all forward to the same `/api/comm/focus`.
 
 ---
@@ -457,9 +441,9 @@ Clicking the copy button writes the exact CLI invocation to clipboard — headle
 
 | Concern | Mitigation |
 |---|---|
-| **Automation prompt** for iTerm2 / Terminal.app | First focus call triggers the system prompt. `Info.plist`'s `NSAppleEventsUsageDescriptionTargets` provides per-target rationale text. Refusal is sticky; UI links to System Settings. |
-| **TOFU sticky grants — compromised gctrl-desktop inherits permanent automation** | Mitigations layered: (a) the daemon (`gctrld`), not the Electron renderer, is the process that invokes `osascript`. A compromised renderer cannot drive AppleScript directly — it only POSTs to the kernel, which validates. (b) Both the .app and the bundled `gctrld` sidecar MUST be code-signed with Hardened Runtime, notarized, and stapled (see `apps/gctrl-desktop/build/`). (c) Documentation in the security table tells users to revoke automation in System Settings if they uninstall. |
-| **URL handler injection** (`gctrl://...` from any web page) | `handleGctrlUrl` strict-parses against a closed allowlist of paths and a UUID-v4 regex for inbox IDs. No prefix match, no fallback. Same allowlist on the kernel side as defence-in-depth. |
+| **Automation prompt** for iTerm2 / Terminal.app | First focus call triggers the system prompt. `NSAppleEventsUsageDescription` in `Info.plist` supplies the rationale text. Refusal is sticky; UI links to System Settings. |
+| **TOFU sticky grants — compromised gctrl-desktop inherits permanent automation** | Mitigations layered: (a) the daemon (`gctrld`), not the desktop app, is the process that invokes `osascript`. The app only POSTs to the kernel, which validates; it carries no AppleScript code path of its own. (b) Both the .app and the bundled `gctrld` sidecar MUST be code-signed with Hardened Runtime, notarized, and stapled (`apps/gctrl-desktop/native/scripts/bundle.sh`; [desktop-gpui.md § Code Signing and Notarization](../../implementation/apps/desktop-gpui.md#code-signing-and-notarization)). (c) Documentation in the security table tells users to revoke automation in System Settings if they uninstall. |
+| **URL handler injection** (`gctrl://...` from any web page) | `url_scheme::parse` strict-parses against a closed allowlist of paths and a UUID-v4 regex for inbox IDs. No prefix match, no fallback. Same allowlist on the kernel side as defence-in-depth. |
 | **`osascript` injection via context.terminal fields** (`session_id`, `cwd`, `tty`, `pid`) | Single canonical validator (`validate.rs`) applied at **two** entry points: the inbox intake (`/api/inbox/messages`) and the comm endpoints (`/api/comm/*`). Argv-array form only — no string concatenation into AppleScript source. The CLI path (`gctrl terminal focus`) hits the same kernel validator; it does not bypass. |
 | **Remote session (ssh/mosh) — `host` field is spoofable in the payload** | Removed `terminal.host` from the trust path. The kernel infers local-vs-remote at intake from the connection's source address: only loopback (`127.0.0.1`) connections produce messages flagged `local: true`. The driver's `focus` returns `200 { focused: false, reason: "remote_session" }` for non-local messages regardless of any payload claim. |
 | **PII in logs** | `cwd`, `pid`, `ppid`, `tty` are debug-level only. `comm.session_id` is hashed (SHA-256[:8]) before OTel export. Raw values never leave the daemon. |
@@ -493,7 +477,7 @@ The `terminal.app` discriminator means future terminals are added by writing one
 - **Automation revoked mid-session** → next call returns `403 automation_denied`; capabilities probe flips to `automation_granted: false`; UI re-enables polling and shows the grant prompt.
 - **Concurrent focus calls for same session** → second call within rate-limit window returns `200 { focused: true, deduped: true }` without re-invoking osascript.
 - **Multiple Spaces / Mission Control** → `osascript`'s `activate` already handles cross-Space focus.
-- **Headless dev (no Electron)** → `gctrl terminal focus` CLI works the same way; the deeplink path is one of two callers. Useful for iterating on adapters without rebuilding the desktop app.
+- **Headless dev (no desktop app)** → `gctrl terminal focus` CLI works the same way; the deeplink path is one of two callers. Useful for iterating on adapters without rebuilding the desktop app.
 - **Remote sessions (ssh / mosh)** → kernel infers from connection origin (loopback flag), not from `payload.host`. Returns `200 { focused: false, reason: "remote_session" }`. UI shows a toast.
 
 ---
@@ -542,9 +526,9 @@ PR-4 from v1 (the Claude Code hook) is split into [cc-permission-hook.md](../app
 
 ### PR-2 — gctrl-desktop URL scheme registration
 
-- `setAsDefaultProtocolClient("gctrl")` + `open-url` listener in `apps/gctrl-desktop/src/main/index.ts`.
-- electron-builder config: `CFBundleURLTypes`, `NSAppleEventsUsageDescription`, `NSAppleEventsUsageDescriptionTargets`.
-- Strict URL allowlist parser. Vitest covers: missing path components, extra components, non-UUID inbox IDs, non-ASCII session IDs, empty host, prefix-match attempts.
+- `CFBundleURLTypes` for `gctrl` and `NSAppleEventsUsageDescription` in `apps/gctrl-desktop/native/Info.plist`.
+- `on_open_urls` wiring in `apps/gctrl-desktop/native/src/app.rs`, dispatching through `src/platform/url_scheme.rs`.
+- Strict URL allowlist parser. Its unit tests cover: missing path components, non-UUID-v4 inbox IDs, path traversal, query strings and fragments, NUL/CR/LF, oversize URLs, and look-alike schemes (`gctrl-evil://`, `gctrl:`).
 - Manual smoke test for the LaunchServices round-trip (documented in PR description).
 
 ### PR-3 — Inbox `context.terminal` schema + UI Focus button
@@ -598,5 +582,5 @@ Three closed by review, one remaining:
 - [vault/specs/architecture/kernel/browser.md](browser.md) — closest LKM analog (long-lived OS-resource driver)
 - [vault/specs/architecture/os.md](../os.md) — layering invariants this spec honors
 - [apps/gctrl-inbox/PRD.md](../../../../apps/gctrl-inbox/PRD.md) — message model the `context.terminal` extension lives under
-- [apps/gctrl-desktop/README.md](../../../../apps/gctrl-desktop/README.md) — current state of the Electron host
+- [apps/gctrl-desktop/README.md](../../../../apps/gctrl-desktop/README.md) — the desktop app: layout, build, install
 - [vault/specs/team/personas.md](../../team/personas.md) — review personas applied to this spec (Engineer, Security, UX, QA, PM, Tech Lead)

@@ -2,27 +2,27 @@
 
 `driver-macos` is a feature-gated kernel module (LKM) that exposes platform-specific capabilities of the host operating system to gctrl when the kernel is running on macOS. It follows the [driver model in os.md](../os.md#kernel-interfaces-for-external-apps) — same shape as `driver-github` or `driver-linear` — but its "external system" is the local OS rather than a remote SaaS.
 
-The headline use case in v1 is **named Mission Control Spaces** for the [gctrl Desktop app](../apps/gctrl-desktop.md): assign a recognizable label (`gctrl`, `code`, `inbox`, …) to a macOS Space so the user can identify it in Mission Control, App Exposé, and via the Control-Strip switcher — working around the fact that macOS does not let you rename "Desktop 1", "Desktop 2", etc.
+The headline use case in v1 is **named Mission Control Spaces** for the [gctrl Desktop app](../apps/gctrl-desktop-gpui.md): assign a recognizable label (`gctrl`, `code`, `inbox`, …) to a macOS Space so the user can identify it in Mission Control, App Exposé, and via the Control-Strip switcher — working around the fact that macOS does not let you rename "Desktop 1", "Desktop 2", etc.
 
-This document defines the architectural position, the kernel interface, the boundaries with the Electron desktop shell, and the platform-feature surface the driver owns. Concrete FFI bindings, entitlements, and crate layout live in [implementation/kernel/driver-macos.md](../../implementation/kernel/driver-macos.md).
+This document defines the architectural position, the kernel interface, the boundaries with the desktop app, and the platform-feature surface the driver owns. Concrete FFI bindings, entitlements, and crate layout live in [implementation/kernel/driver-macos.md](../../implementation/kernel/driver-macos.md).
 
-## Why a kernel driver, not Electron-side code
+## Why a kernel driver, not desktop-app code
 
-The macOS shell already exists (the Electron main process). It would be tempting to put platform integration there. We don't, for the same reasons GitHub access lives in `driver-github` instead of the shell:
+The desktop app is a native macOS process that already links AppKit, so platform integration could live there. It lives in the kernel instead, for the same reasons GitHub access lives in `driver-github` instead of the shell:
 
-1. **The kernel is the only long-running process the user always has.** The Electron app may be closed; CLI users (`gctrl serve` standalone) never spawn Electron at all. Platform features that need persistent state (e.g. "this Space is named `inbox`") must outlive any single GUI process.
-2. **One contract for all surfaces.** The shell, the gctrl-board UI, the gctrl-desktop menu, future menu-bar utilities, and recurring scheduler jobs all consume macOS features through the same `/api/macos/*` HTTP routes. The driver is the single place that owns the unsafe FFI, the entitlement requirements, and the version-skew handling.
+1. **The kernel is the only long-running process the user always has.** The desktop app may be quit; CLI users (`gctrl serve` standalone) never launch it at all. Platform features that need persistent state (e.g. "this Space is named `inbox`") must outlive any single GUI process.
+2. **One contract for all surfaces.** The shell, the gctrl-board UI, the desktop app's status item and views, future menu-bar utilities, and recurring scheduler jobs all consume macOS features through the same `/api/macos/*` HTTP routes. The driver is the single place that owns the unsafe FFI, the entitlement requirements, and the version-skew handling.
 3. **Telemetry and caching come for free.** The kernel wraps each driver call in an OTel span and a TTL cache, the same way [os.md § Driver Execution Model](../os.md#driver-execution-model--kernel-responsibilities) describes for `driver-github`. A "list spaces" call that returns 30 ms of CGS data behaves identically to a 600 ms `gh issue list` call from the consumer's perspective.
-4. **Cross-module isolation stays intact.** [Driver rule #6](../os.md#driver-rules) forbids drivers from importing each other or from native apps. Putting macOS code in Electron would create a back-channel where the shell mutates platform state outside the kernel's view; that breaks the dependency direction defined in [os.md](../os.md).
+4. **Cross-module isolation stays intact.** [Driver rule #6](../os.md#driver-rules) forbids drivers from importing each other or from native apps. Putting this macOS code in the desktop app would create a back-channel where a UI process mutates platform state outside the kernel's view; that breaks the dependency direction defined in [os.md](../os.md).
 
-> **What stays in Electron:** anything that requires being inside the GUI process (Dock badge text, NSDockTile customization, native menu bars, drag-and-drop targets). These are renderer/main concerns and continue to live in `apps/gctrl-desktop/src/main/`. The driver owns features that any process can request and that need to survive past the Electron app's lifetime.
+> **What stays in the desktop app:** anything that requires being inside the GUI process: the status item, the application and Dock menus, windows, drag and drop, the Login Item registration, and the power-assertion fallback the app holds when the kernel reports `supported: false`. These live in `apps/gctrl-desktop/native/src/platform/` and `src/shell/`. The driver owns features that any process can request and that need to outlive the desktop app.
 
 ## Architectural Position
 
 ```mermaid
 flowchart LR
   subgraph Consumers
-    Desktop["gctrl-desktop<br/>(Electron main)"]
+    Desktop["gctrl-desktop<br/>(GPUI app)"]
     Shell["gctrl shell<br/>(@effect/cli)"]
     Board["gctrl-board UI<br/>(React SPA)"]
     Sched["scheduler jobs"]
@@ -59,7 +59,7 @@ flowchart LR
 
 Three things this picture pins:
 
-- **The driver is the only crate that links Apple frameworks.** No other gctrl crate may add `objc2` or `core-graphics` dependencies. If a feature can't be satisfied by the driver's HTTP routes, the answer is to add a route, not to bypass.
+- **The driver is the only crate that links Apple frameworks.** No other kernel crate may add `objc2` or `core-graphics` dependencies; the desktop app, outside the kernel workspace, links AppKit only for the in-process surfaces listed above. If a feature can't be satisfied by the driver's HTTP routes, the answer is to add a route, not to bypass.
 - **Persistent state is in kernel storage, not in plists or `defaults`.** Named-space mappings live in DuckDB so they survive macOS upgrades, are visible to non-GUI consumers, and sync via the existing kernel sync pipeline (see [sync.md](sync.md)).
 - **The driver is gated behind `cfg(target_os = "macos")` AND a Cargo feature flag.** A Linux build of gctrl never compiles `driver-macos`; a macOS build with `--no-default-features` doesn't either. This keeps the kernel binary portable and matches [driver rule #4](../os.md#driver-rules).
 
@@ -130,7 +130,7 @@ These appear on the roadmap but are out of scope for the v1 spec; the trait spli
 
 ### `PowerPort` — prevent sleep ("caffeinate")
 
-`PowerPort`'s first capability is **prevent idle sleep**, a drop-in replacement for the Caffeine menu-bar app: *whenever gctrl is running, the Mac won't sleep.* The kernel daemon holds an IOKit power assertion for its whole lifetime by default, and exposes a toggle so the gctrl-desktop menu-bar tray (and any HTTP consumer) can turn it on/off.
+`PowerPort`'s first capability is **prevent idle sleep**, a drop-in replacement for the Caffeine menu-bar app: *whenever gctrl is running, the Mac won't sleep.* The kernel daemon holds an IOKit power assertion for its whole lifetime by default, and exposes a toggle so the desktop app's status item (and any HTTP consumer) can turn it on/off.
 
 ```rust
 pub trait PowerPort: Send + Sync {
@@ -202,7 +202,7 @@ POST /api/macos/power                        { enable: bool, kind?: "display"|"s
 
 All write routes invalidate the `GET /api/macos/spaces` cache, mirroring [`gh pr create`'s cache invalidation in driver-github](../../implementation/dogfood-drivers.md#ccli-gh--typed-gap-fill).
 
-`GET /api/macos/health` is the discovery endpoint — consumers (Electron app banner, gctrl-board settings panel) call it on startup to feature-detect and to surface a "grant Accessibility" CTA when permissions are missing.
+`GET /api/macos/health` is the discovery endpoint — consumers (the desktop app's Settings view, the board SPA's `MacosSpacesPage`) call it on startup to feature-detect and to surface a "grant Accessibility" CTA when permissions are missing.
 
 ```jsonc
 // example response
@@ -220,7 +220,7 @@ All write routes invalidate the `GET /api/macos/spaces` cache, mirroring [`gh pr
 
 ## Permissions
 
-The driver explicitly requests permissions on first use, surfaces denial states through `/api/macos/health`, and never silently degrades. The Electron app's settings panel renders a per-permission CTA card backed by the health response.
+The driver explicitly requests permissions on first use, surfaces denial states through `/api/macos/health`, and never silently degrades. The desktop app's Settings view (`/settings/macos-spaces`) and the board SPA's `MacosSpacesPage` render the Accessibility state with a prompt button, backed by the health response.
 
 | Capability | macOS permission | Where the prompt appears |
 |---|---|---|
@@ -267,7 +267,7 @@ Naming follows the `{driver}_*` convention from [driver-github's tables](../../i
 |---|---|---|
 | User has not granted Accessibility | `capabilities` excludes `spaces`; `name()` returns `PermissionDenied` | `permissions.accessibility = "denied"` in `/health`; UI shows "grant Accessibility" CTA |
 | Mission Control Space shortcuts are all off | `switch_to` returns `Unsupported` | 501 with the shortcut names to enable |
-| `SkyLight.framework` symbols missing on a future macOS | Driver detects via `dlsym` probe at startup, downgrades capability | `capabilities` omits `spaces`, banner in Electron CTA |
+| `SkyLight.framework` symbols missing on a future macOS | Driver detects via `dlsym` probe at startup, downgrades capability | `capabilities` omits `spaces`; the Settings view shows the missing capability |
 | Mission Control thumbnail-rect layout doesn't match the snapshot fixture (macOS major bump) | Driver detects mismatch, downgrades capability with `version_skew=true` | `capabilities` omits `spaces`; user sees "incompatible macOS version, update gctrl" |
 | Display unplugged mid-call | Returns `PlatformError::DisplayGone`; cold index entries kept (re-bind on next plug) | 410 Gone |
 | User invoked Mission Control before label was applied | Re-overlay on next activation | n/a — eventual consistency |
@@ -281,14 +281,15 @@ Naming follows the `{driver}_*` convention from [driver-github's tables](../../i
 |---|---|---|
 | Unit | `kernel/crates/gctrl-driver-macos/src/**/__tests__` | Pure logic — cold-index keying, label re-association, error mapping. No FFI. |
 | Integration | `kernel/crates/gctrl-driver-macos/tests/spaces_smoke.rs` | Behind `#[cfg(target_os = "macos")]` and `--features integration-macos`. Exercises real CGS reads on a developer machine; skipped in CI by default. |
-| Acceptance | `apps/gctrl-desktop/tests/acceptance/macos-spaces.spec.ts` | Playwright drives the packaged `.app`, asserts that `/api/macos/spaces` returns ≥1 space and that naming a space round-trips through `/health` and persistence. |
+| Route | `kernel/crates/gctrl-driver-macos/src/routes.rs` (`#[cfg(test)]`) | axum `oneshot` against an in-memory store: `/api/macos/health` reports the Accessibility state, `/api/macos/spaces` lists, and naming a space persists and lists back. |
+| Desktop contract | `apps/gctrl-desktop/native/tests/contract/macos.rs` | The desktop app's `/api/macos/*` wire types deserialize responses recorded from a kernel built at the same commit ([desktop-gpui.md § Testing](../../implementation/apps/desktop-gpui.md#testing)). |
 | Soak | n/a v1 | A future job hammers Mission Control activation 10×/min for an hour to surface AX-observer leaks. |
 
 ## Compatibility Matrix
 
 | macOS | AX overlay | Notes |
 |---|---|---|
-| 13 Ventura | supported | minimum version; matches gctrl-desktop's `LSMinimumSystemVersion` |
+| 13 Ventura | supported | minimum version; matches `LSMinimumSystemVersion` in `apps/gctrl-desktop/native/Info.plist` |
 | 14 Sonoma | supported | |
 | 15 Sequoia | supported | tested target for v1 ship |
 | 16 (next) | feature-detect at startup; capability advertised only if layout fixture matches | a macOS major bump that moves thumbnail rectangles is shipped as a gctrl point release with an updated fixture |
@@ -300,7 +301,7 @@ When the driver detects an unsupported macOS, it logs a `WARN` span with `versio
 - The driver runs in the kernel process, which is **already trusted** with full user privilege (it spawns subprocesses, owns the DuckDB file, holds GitHub PATs). Adding macOS FFI does not expand the trust boundary.
 - The driver MUST NOT log Space labels (they may contain `client-acme` or `personal`) at INFO. Labels go in DEBUG spans gated on the existing `gctrl-otel` redaction rules.
 - The driver MUST NOT request **Full Disk Access**, **Screen Recording**, or **Input Monitoring** entitlements unless a future capability explicitly needs them. v1 needs only Accessibility.
-- The Electron app's `entitlements.mac.plist` is unaffected — the kernel sidecar is a separate signed binary and carries its own entitlements file (added in the implementation spec).
+- The desktop bundle's entitlements (`apps/gctrl-desktop/native/entitlements.plist`) grant only Apple Events automation. The kernel sidecar is signed separately, before the bundle, with its own identifier ([desktop-gpui.md § Packaging](../../implementation/apps/desktop-gpui.md#packaging)). `driver-macos` adds no entitlement: Accessibility is a runtime grant, not an entitlement.
 
 ## Out of Scope
 
@@ -311,7 +312,7 @@ When the driver detects an unsupported macOS, it logs a `WARN` span with `versio
 ## Related
 
 - [os.md § Drivers](../os.md#drivers-loadable-kernel-modules) — driver model and rules
-- [gctrl-desktop.md](../apps/gctrl-desktop.md) — desktop architecture; main consumer of `driver-macos`
+- [gctrl-desktop-gpui.md](../apps/gctrl-desktop-gpui.md) — desktop app architecture; main consumer of `driver-macos`
 - [implementation/kernel/driver-macos.md](../../implementation/kernel/driver-macos.md) — concrete crate layout, FFI choices, entitlements
 - [implementation/dogfood-drivers.md](../../implementation/dogfood-drivers.md) — driver execution patterns to mirror
 - [sync.md](sync.md) — why Space labels stay machine-local

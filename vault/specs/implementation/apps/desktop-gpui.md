@@ -1,11 +1,20 @@
 # gctrl Desktop — GPUI Implementation
 
-> [!info] Status: Implemented; the Electron sources leave the repo with the cutover slice ([#258](https://github.com/OpenHackersClub/gctrl/issues/258))
-> Architecture: [gctrl-desktop-gpui.md](../../architecture/apps/gctrl-desktop-gpui.md). Decision: [adr-desktop-gpui.md](../../architecture/apps/adr-desktop-gpui.md). Slices: [ROADMAP § Desktop on GPUI](../../gctrl/ROADMAP.md#desktop-on-gpui--in-progress).
+> [!info] Status: Current desktop app
+> The GPUI app is the gctrl desktop app ([#258](https://github.com/OpenHackersClub/gctrl/issues/258)). Architecture: [gctrl-desktop-gpui.md](../../architecture/apps/gctrl-desktop-gpui.md). Decision: [adr-desktop-gpui.md](../../architecture/apps/adr-desktop-gpui.md). Slices: [ROADMAP § Desktop on GPUI](../../gctrl/ROADMAP.md#desktop-on-gpui--shipped).
 
 ## Project Layout
 
 The app is one Rust crate, `gctrl-desktop`, at `apps/gctrl-desktop/native/`. It is its own Cargo workspace: the kernel workspace and its CI do not build it, because GPUI needs full Xcode and Metal.
+
+The rest of `apps/gctrl-desktop/` supports the crate:
+
+| Path | Holds |
+| --- | --- |
+| `package.json` | `build.appId` and `build.productName`, which `bundle.sh` reads; pnpm scripts `build` (`bundle.sh`), `test` (`cargo test`) and `lint` (`cargo clippy`, warnings denied) |
+| `build/icon.png`, `build/icon.icns` | The app icon; `bundle.sh` copies the `.icns` into the bundle |
+| `scripts/build-icon.sh` | Regenerates `icon.icns` from `icon.png` with `sips` and `iconutil` |
+| `bench/ui-runtime/` | The UI-runtime benchmark harness ([§ Performance Budgets](#performance-budgets)) |
 
 ```
 apps/gctrl-desktop/native/
@@ -95,6 +104,17 @@ sequenceDiagram
   K-->>V: data, view renders
 ```
 
+## Kernel Sidecar
+
+`kernel/sidecar.rs` is the only code that spawns, watches and stops the bundled kernel.
+
+1. The supervisor starts `gctrl-kernel serve --port 4318 --host 127.0.0.1 --db ~/Library/Application Support/gctrl/gctrl.duckdb --board-dir <vault>`, with the vault from [§ Login Item and vault](#login-item-and-vault).
+2. The kernel binds `127.0.0.1` only, never `0.0.0.0`, so the bundled kernel is not reachable from the network.
+3. The sidecar's `PATH` gains the Homebrew and user bin directories, because a LaunchServices launch omits them and the kernel's drivers run `gh`, `git` and `wrangler`.
+4. Kernel output goes to `~/Library/Logs/gctrl/desktop-kernel.log`.
+5. Before every respawn the supervisor probes `/health` again, so a kernel started in the meantime (for example `gctrld serve` from a terminal) wins and the bundled one stays down. A run that lasts 60 s resets the backoff schedule.
+6. Views never spawn the kernel and never know where its binary is; all kernel access is HTTP.
+
 ## Kernel Client
 
 1. `KernelClient` is a trait with one transport method, `send(Request)`, and `stream` for SSE. `kernel/api/<area>.rs` holds one typed function per kernel route the views call, with that route's wire types. Views call those functions through the `Kernel` global; tests install `FakeKernel` in its place.
@@ -124,7 +144,7 @@ The first window opens at `/agents`, or at the path given with `--route`. Every 
 
 ## Views
 
-Each view must reach parity with the SPA component named in the reference column before the cutover slice merges. Parity means the same kernel calls, the same columns, filters and actions, and the same empty and error states; it does not require pixel identity.
+Each view must keep parity with the SPA component named in the reference column. Parity means the same kernel calls, the same columns, filters and actions, and the same empty and error states; it does not require pixel identity.
 
 | View | Reference | Requirements |
 | --- | --- | --- |
@@ -142,7 +162,7 @@ Text entry (issue title and body, comments, filters, Space names) uses the `gpui
 
 ### Status item
 
-1. The menu has, in order: an "Awake for <label>" header when a timed window is active, "Keep Mac awake" (checkbox), "Awake for 1 hour", "Awake for 4 hours", a separator, "Open gctrl", "Quit gctrl". The order and labels match `apps/gctrl-desktop/src/main/tray-menu.ts`, and the menu-builder tests port its tests.
+1. The menu has, in order: an "Awake for <label>" header when a timed window is active, "Keep Mac awake" (checkbox), "Awake for 1 hour", "Awake for 4 hours", a separator, "Open gctrl", "Quit gctrl". `platform/status_item.rs` builds the menu, and its tests pin the order and labels.
 2. The tooltip is "gctrl — keeping your Mac awake" when awake and "gctrl — Mac can sleep" otherwise.
 3. The adapter reads `GET /api/macos/power` at launch, after every menu action, and every 30 s.
 4. If the kernel reports `supported: false`, the adapter holds a `kIOPMAssertionTypeNoDisplaySleep` assertion itself, and the menu starts with a disabled item "Kernel power unavailable — using app fallback".
@@ -155,14 +175,14 @@ Text entry (issue title and body, comments, filters, Space names) uses the `gpui
 
 ### `gctrl://` scheme
 
-`platform/url_scheme.rs` ports the regular expressions in `apps/gctrl-desktop/src/main/url-handler.ts` unchanged, and its tests port `url-handler.test.ts`. Rejected shapes: a query string, a fragment, NUL, CR or LF, more than 512 bytes, or any path not in the allowlist. Focus URLs `POST /api/comm/focus`; inbox URLs open `/agents`.
+`platform/url_scheme.rs` holds the allowlist as regular expressions, and its tests cover each accepted and rejected shape. Rejected shapes: a query string, a fragment, NUL, CR or LF, more than 512 bytes, or any path not in the allowlist. Focus URLs `POST /api/comm/focus`; inbox URLs open `/agents`.
 
 ### Login Item and vault
 
-The app keeps its own state in `~/Library/Application Support/gctrl-desktop/`, the Electron build's `userData` directory, so an upgrade finds the operator's choices. The kernel's data stays in `~/Library/Application Support/gctrl/`.
+The app keeps its own state in `~/Library/Application Support/gctrl-desktop/`, the directory every gctrl desktop build has used, so an upgrade finds the operator's choices. The kernel's data stays in `~/Library/Application Support/gctrl/`.
 
 1. On first launch from `/Applications` or `~/Applications`, the app registers itself with `SMAppService.mainApp` and writes the marker file `login-item-registered` to its state directory. If the marker exists, the app must not register again. A bundle anywhere else, such as a build in `dist/`, never registers.
-2. The vault matters only when the app spawns the bundled kernel. It is `GCTRL_BOARD_DIR` when set; otherwise the stored path in `vault-config.json` in the state directory; otherwise the result of a folder picker, stored for the next launch. The JSON shape matches the Electron build's `vault-config.ts`, so an Electron install upgrades without asking again. When another kernel answers `/health`, no picker appears.
+2. The vault matters only when the app spawns the bundled kernel. It is `GCTRL_BOARD_DIR` when set; otherwise the stored path in `vault-config.json` in the state directory; otherwise the result of a folder picker, stored for the next launch. The file holds `{"vaultPath": "<dir>", "configuredAt": "<RFC 3339 time>"}`; the shape stays fixed, so an upgrade keeps the stored choice. When another kernel answers `/health`, no picker appears.
 
 ### Updates
 
@@ -173,20 +193,74 @@ Updates come from a feed of signed `.zip` releases. Sparkle 2 is not used: it ad
 3. The extracted bundle must pass `codesign --verify --deep --strict` and satisfy the running app's designated requirement, so only a bundle from the same Developer ID installs. An ad-hoc signed app has no stable requirement and installs no updates.
 4. The verified bundle replaces the installed one after the app quits.
 
+The feed is a Cloudflare R2 bucket served at `https://updates.gctrl.dev/mac/`:
+
+```
+https://updates.gctrl.dev/mac/
+├── latest.json                 # {version, url, sha256} of the newest release
+└── gctrl-<version>-mac.zip     # ditto zip of the Developer ID signed gctrl.app
+```
+
+`release-mac.yml` uploads the zip before `latest.json`, so the manifest never names a missing file. It skips the upload when the R2 secrets are absent or the build is ad hoc signed. The GitHub Release for the tag carries the same zip and `latest.json` next to the DMG.
+
 ## Packaging
 
-1. The bundle identifier, product name and `gctrl` URL scheme equal the Electron build's `appId`, `productName` and protocol in `apps/gctrl-desktop/package.json`. Keeping the identifier keeps the operator's Login Item, URL-handler registration and privacy grants across the upgrade.
-2. The app binary and the kernel are universal2 (arm64 and x86_64, fused with `lipo`). The kernel stays at `Contents/Resources/kernel/gctrl-kernel` and is signed separately before the bundle.
-3. The hardened runtime is on. The app requests no `allow-jit` or `allow-unsigned-executable-memory` entitlement.
+1. `bundle.sh` reads the bundle identifier from `build.appId` in `apps/gctrl-desktop/package.json`, which also records `build.productName`. `Info.plist` sets the product name `gctrl` and the `gctrl` URL scheme. The identifier never changes: the operator's Login Item, URL-handler registration and privacy grants are keyed to it.
+2. The app binary and the kernel are universal2 (arm64 and x86_64). Each architecture builds with Apple's toolchain (`cargo build --target`), and `lipo` fuses the two; `cargo-zigbuild` is not used, because zig's archiver fails to link the `ring` crate's assembly. The kernel stays at `Contents/Resources/kernel/gctrl-kernel` and is signed separately, with the identifier `<bundle id>.kernel`, before the bundle that seals it.
+3. The hardened runtime is on. The app requests no `allow-jit` or `allow-unsigned-executable-memory` entitlement; `entitlements.plist` grants only `com.apple.security.automation.apple-events`. The app is not sandboxed, so it needs no network entitlement.
 4. Release builds compile Metal shaders at build time; the `runtime_shaders` feature is for dev builds only, because it compiles shaders on every launch. Build machines need the Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`).
-5. Signing and notarization use `codesign` and `xcrun notarytool` with the credentials described in [desktop-electron.md § Code Signing and Notarization](desktop-electron.md#code-signing-and-notarization). Without `GCTRL_SIGN_IDENTITY` the bundle is signed ad hoc and not notarized. The DMG is built with `hdiutil`.
-6. `scripts/bundle.sh` runs the whole sequence and writes `dist/gctrl.app`, the DMG, and the feed's zip and `latest.json`. It reads the bundle identifier from the Electron build's `package.json` at build time.
+5. Signing and notarization use `codesign` and `xcrun notarytool` with the credentials in [§ Code Signing and Notarization](#code-signing-and-notarization). Without `GCTRL_SIGN_IDENTITY` the bundle is signed ad hoc and not notarized. The DMG is built with `hdiutil`.
+6. `scripts/bundle.sh` runs the whole sequence and writes `dist/gctrl.app`, the DMG, and the feed's zip and `latest.json`. `--arch native` builds for the host architecture only; `--skip-kernel` and `GCTRL_KERNEL_BIN` skip the kernel build.
+
+## Code Signing and Notarization
+
+### One-time Apple setup
+
+1. An active Apple Developer Program membership.
+2. A `Developer ID Application` certificate, exported from Keychain Access as a `.p12` with a password.
+3. An App Store Connect API key with the App Manager role: the `.p8` file, its Key ID and the Issuer ID.
+4. The bundle identifier from `build.appId`, registered in the developer account.
+
+### Local builds
+
+| Variable | Purpose |
+| --- | --- |
+| `GCTRL_SIGN_IDENTITY` | `codesign` identity: the `Developer ID Application: …` name or its SHA-1. Unset means an ad-hoc signature. |
+| `APPLE_API_KEY` | Path to the App Store Connect key (`.p8`) |
+| `APPLE_API_KEY_ID` | Key ID of that key |
+| `APPLE_API_ISSUER` | Issuer ID (UUID) |
+
+`bundle.sh` notarizes and staples only when the identity and all three `APPLE_API_*` variables are set.
+
+### CI secrets
+
+`.github/workflows/release-mac.yml` runs on `v*` tags and on manual dispatch, on a macOS runner with full Xcode.
+
+| Secret | Use |
+| --- | --- |
+| `MAC_CSC_LINK` | Base64 of the Developer ID `.p12`. The workflow imports it into a temporary keychain and exports the identity's SHA-1 as `GCTRL_SIGN_IDENTITY`. |
+| `MAC_CSC_KEY_PASSWORD` | Password of the `.p12` |
+| `APPLE_API_KEY_BASE64` | Base64 of the `.p8`; the workflow writes it to a file and exports `APPLE_API_KEY` |
+| `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | Passed through to `bundle.sh` |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT`, `R2_BUCKET` | Update-feed upload ([§ Updates](#updates)); optional |
+
+Without `MAC_CSC_LINK` the workflow produces an ad-hoc-signed smoke build, attaches it to the release on a tag, and skips the feed upload.
+
+### Verification
+
+```sh
+codesign --verify --deep --strict --verbose=2 dist/gctrl.app
+xcrun stapler validate dist/gctrl.app
+spctl -a -t exec -vv dist/gctrl.app
+```
+
+A kernel signed with a different identity than the bundle, or not signed at all, makes Gatekeeper report the app as damaged on a Mac that has never held the signing certificate, while the build machine accepts it. Test each signing change by opening the downloaded DMG on such a Mac.
 
 ## Testing
 
 | Layer | Tool | Covers |
 | --- | --- | --- |
-| Pure logic | `cargo test` | Route parser, URL allowlist, status-item menu builder, sidecar backoff schedule, lane and column rules. Each ports the matching TypeScript test file. |
+| Pure logic | `cargo test` | Route parser (the cases of the SPA's `useRoute.test.ts`), URL allowlist, status-item menu builder, sidecar backoff schedule, lane and column rules (the cases of the SPA's `agent-lanes` tests) |
 | Views | `#[gpui::test]` with `TestAppContext` and `FakeKernel` | Each view's empty, loaded and error states; drag and drop; dialogs; toasts |
 | Contract | `cargo test --test contract` | Wire types deserialize recorded responses from a kernel built at the same commit |
 | Performance | `apps/gctrl-desktop/bench/ui-runtime/` | The budgets below |
@@ -219,4 +293,5 @@ While frames render back to back (the first load, or a poll that changes the boa
 
 - The inbox view ([gctrl-inbox.md](../../architecture/apps/gctrl-inbox.md) is deprecated).
 - Windows and Linux builds. GPUI supports both, but the platform adapters are macOS-only.
+- A Mac App Store build ([gctrl-desktop-gpui.md § Distribution](../../architecture/apps/gctrl-desktop-gpui.md#distribution)).
 - An embedded web view. No desktop view loads HTML.

@@ -29,8 +29,9 @@ export CARGO_TARGET_DIR="$HOME/Library/Caches/gctrl/cargo-target"
 ```
 
 Do not commit this as repo config; the path is machine-specific. The desktop
-kernel build script honors `CARGO_TARGET_DIR` when staging its universal2
-release binary.
+bundle script (`apps/gctrl-desktop/native/scripts/bundle.sh`) honors
+`CARGO_TARGET_DIR`: the app builds there and the kernel in
+`$CARGO_TARGET_DIR-kernel`.
 
 ## Architecture
 

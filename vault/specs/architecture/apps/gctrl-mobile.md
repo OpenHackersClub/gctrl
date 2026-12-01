@@ -1,6 +1,6 @@
 # gctrl Mobile — Remote-Only Companion App
 
-The gctrl mobile app is a **remote-only companion** for iOS and Android, scoped to a strict subset of the desktop feature set. It does NOT bundle the kernel; it does NOT store DuckDB locally; it is NOT a port of the desktop app. Mobile is closer in shape to the hosted Cloudflare Worker SPA than to the Electron desktop bundle — a thin client over HTTP, designed for the operations a user performs while away from their primary machine.
+The gctrl mobile app is a **remote-only companion** for iOS and Android, scoped to a strict subset of the desktop feature set. It does NOT bundle the kernel; it does NOT store DuckDB locally; it is NOT a port of the desktop app. Mobile is closer in shape to the hosted Cloudflare Worker SPA than to the native desktop app — a thin client over HTTP, designed for the operations a user performs while away from their primary machine.
 
 This is a deliberate divergence from the desktop architecture. Mobile and desktop share kernel HTTP contracts, not UI code or runtime model.
 
@@ -58,7 +58,7 @@ flowchart TB
 
 **Three separate runtime targets, one set of HTTP contracts:**
 
-1. **Desktop (Electron + local kernel)** — full feature set, source of truth for user data. See [gctrl-desktop.md](gctrl-desktop.md).
+1. **Desktop (native GPUI app + local kernel)** — full feature set, source of truth for user data. See [gctrl-desktop-gpui.md](gctrl-desktop-gpui.md).
 2. **Cloud (Cloudflare Worker SPA)** — public hosted instance, also the backend the mobile app talks to. See [implementation/apps/deployment.md](../../implementation/apps/deployment.md).
 3. **Mobile (this spec)** — thin client over the same Worker. Native iOS/Android shell.
 
@@ -140,7 +140,7 @@ To prevent scope creep, the following are explicit non-goals for the mobile spec
 
 ## Related
 
-- [gctrl-desktop.md](gctrl-desktop.md) — Electron desktop app architecture; deliberately separate codebase
+- [gctrl-desktop-gpui.md](gctrl-desktop-gpui.md) — desktop app architecture; deliberately separate codebase
 - [implementation/apps/deployment.md](../../implementation/apps/deployment.md) — Cloudflare Worker SPA the mobile app shares a backend with
 - [kernel/sync.md](../kernel/sync.md) — R2 cloud sync that feeds mobile
 - [principles.md](../../principles.md) — local-first invariant; remote-only mobile preserves it

@@ -1,14 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { api } from "./client"
 
-type DesktopShim = { apiBase?: string }
-
-const setDesktop = (value: DesktopShim | undefined) => {
-  ;(globalThis as unknown as { desktop?: DesktopShim }).desktop = value
-}
-
-describe("api client base URL resolution", () => {
+describe("api client request paths", () => {
   let fetchMock: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
@@ -22,37 +16,10 @@ describe("api client base URL resolution", () => {
     globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch
   })
 
-  afterEach(() => {
-    setDesktop(undefined)
-  })
-
-  it("issues a relative request when no desktop bridge is present (web context)", async () => {
-    setDesktop(undefined)
+  it("issues requests relative to the document origin", async () => {
     await api.projects.list()
     const [url] = fetchMock.mock.calls[0]
     expect(url).toBe("/api/board/projects")
-  })
-
-  it("prepends desktop.apiBase when the Electron preload exposes one", async () => {
-    setDesktop({ apiBase: "http://127.0.0.1:4318" })
-    await api.projects.list()
-    const [url] = fetchMock.mock.calls[0]
-    expect(url).toBe("http://127.0.0.1:4318/api/board/projects")
-  })
-
-  it("never produces a file:// URL for inbox endpoints", async () => {
-    setDesktop({ apiBase: "http://127.0.0.1:4318" })
-    await api.inbox.stats()
-    const [url] = fetchMock.mock.calls[0]
-    expect(String(url)).not.toMatch(/^file:/)
-    expect(String(url)).toMatch(/^http:\/\/127\.0\.0\.1:4318\//)
-  })
-
-  it("strips a trailing slash on apiBase to avoid a double slash", async () => {
-    setDesktop({ apiBase: "http://127.0.0.1:4318/" })
-    await api.projects.list()
-    const [url] = fetchMock.mock.calls[0]
-    expect(url).toBe("http://127.0.0.1:4318/api/board/projects")
   })
 
   // macOS driver routes live at the kernel root (`/api/macos/*`), not
@@ -73,16 +40,14 @@ describe("api client base URL resolution", () => {
         ),
     )
     globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch
-    setDesktop({ apiBase: "http://127.0.0.1:4318" })
     await api.macos.health()
     const [url] = fetchMock.mock.calls[0]
-    expect(url).toBe("http://127.0.0.1:4318/api/macos/health")
+    expect(url).toBe("/api/macos/health")
   })
 
   it("macos.name posts to /api/macos/spaces/:id/name with JSON body", async () => {
     fetchMock = vi.fn(async () => new Response(null, { status: 204 }))
     globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch
-    setDesktop(undefined)
     await api.macos.name(3, "inbox")
     const [url, init] = fetchMock.mock.calls[0]
     expect(url).toBe("/api/macos/spaces/3/name")
@@ -93,7 +58,6 @@ describe("api client base URL resolution", () => {
   it("macos.unname DELETEs /api/macos/spaces/:id/name", async () => {
     fetchMock = vi.fn(async () => new Response(null, { status: 204 }))
     globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch
-    setDesktop(undefined)
     await api.macos.unname(7)
     const [url, init] = fetchMock.mock.calls[0]
     expect(url).toBe("/api/macos/spaces/7/name")
@@ -109,7 +73,6 @@ describe("api client base URL resolution", () => {
         }),
     )
     globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch
-    setDesktop(undefined)
     const res = await api.macos.promptAccessibility()
     const [url, init] = fetchMock.mock.calls[0]
     expect(url).toBe("/api/macos/permissions/accessibility/prompt")
@@ -128,7 +91,6 @@ describe("api client base URL resolution", () => {
         }),
     )
     globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch
-    setDesktop(undefined)
     await api.schedules.list()
     const [url] = fetchMock.mock.calls[0]
     expect(url).toBe("/api/schedules")
@@ -147,7 +109,6 @@ describe("api client base URL resolution", () => {
         ),
     )
     globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch
-    setDesktop(undefined)
     const summary = await api.schedules.summary()
     const [url] = fetchMock.mock.calls[0]
     expect(url).toBe("/api/schedules/summary")
@@ -163,7 +124,6 @@ describe("api client base URL resolution", () => {
         ),
     )
     globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch
-    setDesktop(undefined)
     await api.schedules.runs("audit.codebase", {
       since: "2026-05-01T00:00:00Z",
       status: "failure",
@@ -184,7 +144,6 @@ describe("api client base URL resolution", () => {
         ),
     )
     globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch
-    setDesktop(undefined)
     await api.schedules.runNow("audit.codebase")
     const [url, init] = fetchMock.mock.calls[0]
     expect(url).toBe("/api/schedules/audit.codebase/run")
@@ -194,7 +153,6 @@ describe("api client base URL resolution", () => {
   it("schedules.enable / disable POST to toggle endpoints", async () => {
     fetchMock = vi.fn(async () => new Response(null, { status: 204 }))
     globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch
-    setDesktop(undefined)
     await api.schedules.enable("audit.codebase")
     expect(fetchMock.mock.calls[0][0]).toBe("/api/schedules/audit.codebase/enable")
     expect(fetchMock.mock.calls[0][1]?.method).toBe("POST")
@@ -212,7 +170,6 @@ describe("api client base URL resolution", () => {
   })
 
   it("agents.list passes both filter flags", async () => {
-    setDesktop(undefined)
     await api.agents.list({ includeHeadless: false, includeStale: true })
     expect(fetchMock.mock.calls[0][0]).toBe(
       "/api/agents?include_headless=false&include_stale=true",
@@ -220,7 +177,6 @@ describe("api client base URL resolution", () => {
   })
 
   it("agents.open POSTs to the encoded run id, with dry_run only when asked", async () => {
-    setDesktop(undefined)
     await api.agents.open("claude:26e3373e-8358-416b-83f3-355a59325193")
     expect(fetchMock.mock.calls[0][0]).toBe(
       "/api/agents/claude%3A26e3373e-8358-416b-83f3-355a59325193/open",
@@ -231,7 +187,6 @@ describe("api client base URL resolution", () => {
   })
 
   it("agents.start POSTs the project, harness and prompt to /api/agents", async () => {
-    setDesktop(undefined)
     const body = { project: "api", harness: "claude-code" as const, prompt: "fix the build" }
     await api.agents.start(body)
     expect(fetchMock.mock.calls[0][0]).toBe("/api/agents")

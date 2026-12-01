@@ -3,12 +3,12 @@
 - **Status:** Accepted
 - **Date:** 2026-12-01
 - **Specs:** [gctrl-desktop-gpui.md](gctrl-desktop-gpui.md), [desktop-gpui.md](../../implementation/apps/desktop-gpui.md)
-- **Supersedes:** [gctrl-desktop.md § Tech Stack Decision: Electron](gctrl-desktop.md#tech-stack-decision-electron)
+- **Supersedes:** [gctrl-desktop.md § Tech Stack Decision: Electron](https://github.com/OpenHackersClub/gctrl/blob/ce989638bde6feaa48e50a069a7f0261388f2ba7/vault/specs/architecture/apps/gctrl-desktop.md#tech-stack-decision-electron), removed with the Electron sources ([#258](https://github.com/OpenHackersClub/gctrl/issues/258))
 
 ## Context
 
 - gctrl Desktop is an Electron 34 app. Its renderer loads the board SPA from `apps/gctrl-board/web/`; its main process owns the kernel sidecar, the menu-bar status item, the `gctrl://` scheme, the Login Item, the vault picker and auto-update (`apps/gctrl-desktop/src/main/`, about 1,900 lines).
-- The Electron decision accepted 150–300 MB of RAM because desktop was "a tool the user opens deliberately, not a background daemon" ([gctrl-desktop.md § Why Electron wins](gctrl-desktop.md#why-electron-wins-for-gctrl), point 5). The app registers as a Login Item (`login-item.ts`) and keeps the prevent-sleep status item for as long as the user is logged in, so it is resident from login to logout.
+- The Electron decision accepted 150–300 MB of RAM because desktop was "a tool the user opens deliberately, not a background daemon" ([gctrl-desktop.md § Why Electron wins](https://github.com/OpenHackersClub/gctrl/blob/ce989638bde6feaa48e50a069a7f0261388f2ba7/vault/specs/architecture/apps/gctrl-desktop.md#why-electron-wins-for-gctrl), point 5). The app registers as a Login Item (`login-item.ts`) and keeps the prevent-sleep status item for as long as the user is logged in, so it is resident from login to logout.
 - The kernel is a separate Rust binary reached over HTTP; the desktop app gains nothing from sharing a process with it, and the invariants in [gctrl-desktop-gpui.md § Architectural Position](gctrl-desktop-gpui.md#architectural-position) keep it that way.
 - The board SPA also serves the local-dev web and Cloudflare Worker modes, and keeps doing so under every option below.
 - The inbox view is deprecated ([gctrl-inbox.md](gctrl-inbox.md)), so it is outside the parity target.
@@ -111,4 +111,4 @@ Limits of the measurement:
 
 - **Easier:** one app process; no JIT entitlements; kernel and desktop share one language and toolchain; the status item and menus are native AppKit objects.
 - **Harder:** GPUI's APIs follow what Zed needs, so features Zed does not use (status item, Login Item) come from other crates or from gctrl, and a Zed refactor can break them. Desktop and web views diverge; each SPA change that affects a desktop route needs a matching GPUI change until the web mode drops that route. Desktop view tests move from Vitest and Playwright to `#[gpui::test]`. Build machines need full Xcode and the Metal Toolchain. Each `gpui-kit` upgrade moves the `gpui-pre` snapshot and can break APIs, so upgrades are deliberate, one per PR.
-- **Expensive to reverse:** after cutover deletes `apps/gctrl-desktop/src`, returning to Electron means rebuilding its main process (status item, sidecar, URL scheme, Login Item, vault, updater). The SPA is unaffected, so the renderer side costs nothing to restore.
+- **Expensive to reverse:** the Electron sources (`apps/gctrl-desktop/src`, the electron-builder configuration, the notarize hook) and the board SPA's preload shim are removed ([#258](https://github.com/OpenHackersClub/gctrl/issues/258)). Returning to Electron means restoring its main process (status item, sidecar, URL scheme, Login Item, vault, updater) and the shim from the history before that issue. The SPA's views are unaffected, so the renderer side costs little to restore.

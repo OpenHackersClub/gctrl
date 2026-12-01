@@ -1,13 +1,13 @@
 # gctrl Desktop on GPUI
 
-> [!info] Status: Implemented; the Electron sources leave the repo with the cutover slice ([#258](https://github.com/OpenHackersClub/gctrl/issues/258))
-> Decision record: [adr-desktop-gpui.md](adr-desktop-gpui.md). Slices: [ROADMAP § Desktop on GPUI](../../gctrl/ROADMAP.md#desktop-on-gpui--in-progress). The Electron build it replaces is described in [gctrl-desktop.md](gctrl-desktop.md).
+> [!info] Status: Current desktop app
+> The GPUI app is the gctrl desktop app ([#258](https://github.com/OpenHackersClub/gctrl/issues/258)). Decision record: [adr-desktop-gpui.md](adr-desktop-gpui.md). Slices: [ROADMAP § Desktop on GPUI](../../gctrl/ROADMAP.md#desktop-on-gpui--shipped).
 
-gctrl Desktop is a native macOS app written in Rust on [GPUI](https://www.gpui.rs/). It renders every desktop view with GPUI elements, owns the menu-bar status item and the `gctrl://` URL scheme, and supervises the kernel sidecar. It contains no browser engine and no JavaScript runtime. Implementation detail lives in [desktop-gpui.md](../../implementation/apps/desktop-gpui.md).
+gctrl Desktop is a native macOS app written in Rust on [GPUI](https://www.gpui.rs/). It renders every desktop view with GPUI elements, owns the menu-bar status item and the `gctrl://` URL scheme, and supervises the kernel sidecar. It contains no browser engine and no JavaScript runtime. It replaces the Electron build; [adr-desktop-gpui.md](adr-desktop-gpui.md) records the decision. Implementation detail lives in [desktop-gpui.md](../../implementation/apps/desktop-gpui.md).
 
 ## Architectural Position
 
-The app is an HTTP client of the kernel, the same role the Electron renderer plays today. It reads and writes only through `http://127.0.0.1:4318/api/*`; the kernel reaches iTerm2, Spaces and the power assertion on its behalf.
+The app is an HTTP client of the kernel, the same role the board SPA plays in the web and cloud modes. It reads and writes only through `http://127.0.0.1:4318/api/*`; the kernel reaches iTerm2, Spaces and the power assertion on its behalf.
 
 ```mermaid
 flowchart LR
@@ -51,7 +51,18 @@ Invariants:
 2. The app must not call external services (GitHub, Linear, model providers). The kernel drivers own those calls.
 3. The app must not implement a capability that a kernel driver owns. Focus, resume, gather, Space switching and prevent-sleep are kernel routes; the app calls them.
 4. If a kernel answers `GET /health` on `127.0.0.1:4318` within 1 s at launch, the app must use it and must not spawn the bundled kernel.
-5. Local features must work with no network connection. Only the update check uses the network.
+5. Local features must work with no network connection. Only the update check uses the network, and launch never waits for it.
+6. The desktop app is a deployment target, not an application layer. It adds no `desktop_*` tables and no `/api/desktop/*` routes.
+7. The app must launch and be fully usable without a login. Cloud sync and external drivers stay opt-in, configured as in CLI mode.
+8. Uninstalling the app must not delete user data. The kernel's data in `~/Library/Application Support/gctrl/` and the vault directory stay user-owned; deleting them is a deliberate user action.
+
+## OS-Native Supervision
+
+1. gctrl Desktop MUST remain a thin distribution and supervision surface. Existing editors, terminals, browsers, Spaces, and monitors MUST remain first-class working surfaces, following [principles.md](../../principles.md#design-principles).
+2. The app MAY show task and session progress, target identity, observations, and controls for cancellation or human takeover through shell and kernel contracts [deferred]. Input ownership and recovery MUST remain kernel responsibilities under [computer-use.md](../kernel/computer-use.md).
+3. The app MUST NOT implement a parallel computer-use controller or duplicate platform driver capabilities. Native OS integration MUST retain the [driver-macos boundary](../kernel/driver-macos.md).
+4. Embedded editor and terminal replacements and browser design mode MUST remain outside this initiative's [product scope](../../gctrl/PRD.md#non-goals). Independent browser automation and visual verification MUST remain available without the desktop app.
+5. Remote supervision and independent GUI environments remain [deferred]; the desktop app MUST NOT be described as provisioning machines or supplying GUI isolation merely by arranging windows or Spaces.
 
 ## Process Model
 
@@ -60,7 +71,7 @@ Invariants:
 | App (`gctrl`) | GPUI on the main thread; HTTP and SSE reads on the GPUI background executor | From launch until Quit. Closing the last window keeps the app running in the menu bar. |
 | Kernel (`gctrl-kernel`) | Bundled at `Contents/Resources/kernel/gctrl-kernel` | Spawned only when no kernel answers `/health`; stopped on Quit |
 
-The app is one process. The Electron build runs four (main, renderer, GPU and network helpers).
+The app is one process and starts no helper processes; the sidecar is the only other process, and only when the app spawns it.
 
 ## Components
 
@@ -92,10 +103,17 @@ Every route the board SPA serves on the desktop has a native view, except the de
 | Surface | Behavior |
 | --- | --- |
 | Status item | Menu-bar item with the prevent-sleep menu: Keep Mac awake, Awake for 1 hour, Awake for 4 hours, Open gctrl, Quit gctrl. It reads and sets `GET`/`POST /api/macos/power`. When the kernel reports `supported: false`, the app holds its own power assertion and the menu shows that it is in fallback mode. |
-| `gctrl://` scheme | The app registers the scheme in `Info.plist`. It accepts only the URL shapes in `apps/gctrl-desktop/src/main/url-handler.ts`; it forwards focus URLs to `POST /api/comm/focus` and opens inbox URLs at `/agents`. It drops every other URL. |
+| `gctrl://` scheme | The app registers the scheme in `Info.plist`. It accepts only the URL shapes in the allowlist of `apps/gctrl-desktop/native/src/platform/url_scheme.rs`; it forwards focus URLs to `POST /api/comm/focus` and opens inbox URLs at `/agents`. It drops every other URL. |
 | Login Item | Registers once per install through `SMAppService`, only from an Applications folder. If the operator removes it in System Settings, the app does not register it again. |
-| Vault | When the app spawns the bundled kernel and neither `GCTRL_BOARD_DIR` nor a stored choice names a vault, it shows a folder picker and stores the choice in `~/Library/Application Support/gctrl-desktop/vault-config.json`, the file the Electron build uses. |
+| Vault | When the app spawns the bundled kernel and neither `GCTRL_BOARD_DIR` nor a stored choice names a vault, it shows a folder picker and stores the choice in `~/Library/Application Support/gctrl-desktop/vault-config.json`. |
 | Updates | Checks a feed of signed `.zip` releases at launch and every 4 h, and installs a verified release from the same signer after the app quits; dev builds never check. |
+
+## Distribution
+
+1. Releases ship as a notarized, stapled DMG attached to the GitHub Release for each `v*` tag. Gatekeeper accepts the app on first launch without a warning.
+2. Installed apps update from the signed-zip feed ([desktop-gpui.md § Updates](../../implementation/apps/desktop-gpui.md#updates)). The GitHub Release carries the same zip and `latest.json`.
+3. The Mac App Store is out of scope: the App Sandbox conflicts with a kernel that binds a loopback port and drives other apps, and the store forbids in-app updates.
+4. Windows and Linux builds are out of scope ([desktop-gpui.md § Out of Scope](../../implementation/apps/desktop-gpui.md#out-of-scope)).
 
 ## Runtime Modes
 
@@ -110,6 +128,8 @@ The board SPA remains the UI for the web and cloud modes. The desktop app does n
 ## Related
 
 - [adr-desktop-gpui.md](adr-desktop-gpui.md): framework decision, options, benchmark
-- [desktop-gpui.md](../../implementation/apps/desktop-gpui.md): crate layout, dependencies, adapters, tests, packaging
-- [gctrl-desktop.md](gctrl-desktop.md): the Electron build this replaces
+- [desktop-gpui.md](../../implementation/apps/desktop-gpui.md): crate layout, dependencies, adapters, tests, packaging, signing
 - [agent-panel.md](agent-panel.md): agents board behavior the `/agents` view implements
+- [gctrl-board.md](gctrl-board.md): the board SPA, the UI of the web and cloud modes
+- [gctrl-mobile.md](gctrl-mobile.md): mobile companion, a separate codebase that shares only kernel HTTP contracts
+- [os.md](../os.md): Unix layer model and dependency direction

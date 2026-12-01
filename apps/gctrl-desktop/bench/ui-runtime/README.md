@@ -37,8 +37,8 @@ Every minimal target reads a synthetic fixture from `fixture.py`: N runs over 8 
 ## Run
 
 ```sh
-# Electron: install the desktop package's dependencies first
-pnpm install --filter ./apps/gctrl-desktop
+# Electron: the electron-min target carries its own package
+(cd electron && pnpm install --ignore-workspace)
 # GPUI: full Xcode; runtime_shaders avoids the Metal Toolchain download
 (cd gpui && cargo build --release)
 (cd egui && cargo build --release)
