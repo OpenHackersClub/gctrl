@@ -1,8 +1,9 @@
 ---
+import { env } from "cloudflare:workers"
 import Shell from "../../layouts/Shell.astro"
 import { renderKey } from "../../lib/pages.ts"
 
-const result = await renderKey(Astro.locals.runtime.env.VAULT, "wiki/sources/", Astro.params.slug ?? "")
+const result = await renderKey(env.VAULT, "wiki/sources/", Astro.params.slug ?? "")
 Astro.response.status = result.status
 Astro.response.headers.set(
   "Cache-Control",
