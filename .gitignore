@@ -14,6 +14,10 @@ test-results/
 .DS_Store
 .nx/
 **/.wrangler/
+# Deploy config with real Cloudflare resource ids
+# (scripts/wrangler-deploy-config.sh)
+wrangler.deploy.toml
+.wrangler.deploy.*
 
 # dotenvx — encrypted .env is safe to commit, plaintext and keys are not
 .env

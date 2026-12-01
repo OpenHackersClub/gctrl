@@ -90,23 +90,42 @@ compatibility_date = "2025-04-01"
 compatibility_flags = ["nodejs_compat"]
 main = "src/worker.ts"
 
+[vars]
+ACCESS_TEAM_DOMAIN = ""
+ACCESS_AUD = ""
+
 [assets]
 directory = "dist-web"
 binding = "ASSETS"
-
-[assets.serving]
 not_found_handling = "single-page-application"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "gctrl-board-db"
-database_id = "2173a9e0-f901-4d76-9f26-71f532b0eda7"
+database_id = "local-board-db"
 migrations_dir = "migrations"
 ```
 
 Key flags:
 - **`nodejs_compat`** — enables Node.js built-in module polyfills in the Worker runtime
 - **`not_found_handling = "single-page-application"`** — serves `index.html` for unmatched static asset paths
+
+### Account-specific values
+
+The repository is public and every deploying org uses its own Cloudflare account, so `wrangler.toml` commits no account-specific value: the D1 ids, the R2 bucket name (`apps/uebermensch-pages`) and the Access settings are local placeholders. `wrangler dev` and the Workers tests run on the placeholders, against a local D1 and R2.
+
+Commands that reach the account run on `wrangler.deploy.toml`, a git-ignored copy that `scripts/wrangler-deploy-config.sh` writes with the real values from environment variables:
+
+```sh
+BOARD_D1_DATABASE_ID=… CF_ACCESS_TEAM_DOMAIN=… BOARD_ACCESS_AUD=… \
+  scripts/wrangler-deploy-config.sh apps/gctrl-board \
+  vars:ACCESS_TEAM_DOMAIN=CF_ACCESS_TEAM_DOMAIN \
+  vars:ACCESS_AUD=BOARD_ACCESS_AUD \
+  d1_databases:database_id=BOARD_D1_DATABASE_ID
+pnpm exec wrangler deploy --config wrangler.deploy.toml
+```
+
+Each argument names the TOML table, the key and the variable that holds its value. The script fails when a variable is unset, holds characters outside letters, digits and `. _ : / , -`, or when the table does not hold exactly one such key. Every deploy sets `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`, so values edited in the Cloudflare dashboard do not survive a deploy. `pnpm deploy` and `pnpm deploy:preview` in each app run the script first.
 
 ## CI/CD Pipeline
 
@@ -124,7 +143,7 @@ CI uses two execution environments to balance cost and speed:
 #### What runs on Cloudflare
 
 - **Unit & edge testing** (implemented) — board Worker tests run via `@cloudflare/vitest-pool-workers` in the same V8 runtime they deploy to, not a generic Node.js runner (`pnpm test:workers` / `vitest.config.workers.ts`). This catches runtime compat issues (D1 bindings, `nodejs_compat` flags) that Node.js-based tests miss. Runs in the `typescript` CI job.
-- **Preview deploys** — every PR gets a preview Worker (`--env preview`) with its own D1 database. The `ensure-preview-d1.mjs` script provisions the D1 database idempotently.
+- **Preview deploys** — every PR gets a preview Worker (`--env preview`) with its own D1 database.
 - **D1 migrations** — `wrangler d1 migrations apply` runs against the remote D1 database before each deploy.
 - **Browser Rendering acceptance tests** — Playwright connects to Cloudflare Browser Rendering via Chrome DevTools Protocol (CDP over WSS). Tests run against the deployed preview Worker — no local Chromium install, no Playwright browser binaries on the runner.
 - **Post-deploy health checks** — curl-based retries against the deployed URL.
@@ -138,20 +157,41 @@ CI uses two execution environments to balance cost and speed:
 
 ### CI (`.github/workflows/ci.yml`)
 
-Three jobs on `depot-ubuntu-24.04`:
+Every job waits on a path filter that skips docs-only changes; `playwright` also waits on the kernel binary from `rust`, and the TypeScript suite runs outside GitHub Actions:
 
 ```mermaid
-graph LR
-    Rust["rust: cargo build + test"] --> Playwright
-    TS["typescript: lint + test + test:workers + build:web"] --> Playwright
-    Playwright["playwright: local acceptance tests"]
+flowchart LR
+  subgraph gha["GitHub Actions · ubuntu-24.04"]
+    changes{changes}
+    rust[rust]
+    deny[deny]
+    dispatch[dispatch]
+    playwright[playwright]
+  end
+  subgraph fd["FlareDispatch"]
+    sandbox[Sandbox container]
+  end
+  changes -->|code changed| rust
+  changes -->|code changed| deny
+  changes -->|code changed| dispatch
+  rust -->|gctrld artifact| playwright
+  dispatch -.->|offload-test request| sandbox
+  classDef accent fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+  classDef warn fill:#fef3c7,stroke:#d97706,color:#78350f
+  classDef muted fill:#f3f4f6,stroke:#9ca3af,color:#374151
+  class rust,deny,dispatch,playwright accent
+  class changes warn
+  class sandbox muted
+  style gha fill:#eff6ff,stroke:#93c5fd
+  style fd fill:#fdf4ff,stroke:#e9d5ff
 ```
 
-1. **`rust`** — builds and tests the kernel workspace, uploads the `gctrl` binary as an artifact. No explicit Cargo cache step — Depot runners provide persistent build caches.
-2. **`typescript`** — installs deps (root + board + shell), runs Biome lint, tests shell + board, runs `test:workers` (Miniflare V8 isolate), runs `build:web`, uploads `dist-web/` as artifact.
-3. **`playwright`** — downloads kernel binary + web assets, runs full Playwright acceptance test suite against the local kernel + Vite dev server. Covers all tests including OTel ingestion and markdown sync.
+1. **`rust`** — builds and tests the kernel workspace, uploads the `gctrld` binary as an artifact.
+2. **`deny`** — `cargo deny check advisories bans sources` for the kernel workspace (`deny.toml`) and `cargo deny check` for the desktop app (`apps/gctrl-desktop/native/deny.toml`). An advisory fails the job unless `deny.toml` ignores it with a reason and a review date.
+3. **`dispatch`** — sends the TypeScript suite (Biome lint, shell and board tests, `build:web`, `test:workers`, hook tests) to FlareDispatch; the `flare-dispatch/offload-test` check-run is the verdict.
+4. **`playwright`** — downloads the kernel binary and runs the Playwright acceptance suite against the local kernel and Vite dev server.
 
-All jobs use a shared composite action (`.github/actions/setup-node`) for Node.js + pnpm setup, and a single root `pnpm install` resolves the full workspace (`pnpm-workspace.yaml`).
+Jobs that need Node.js use the composite action `.github/actions/setup-node`, which installs with `pnpm install --frozen-lockfile`. `pnpm-workspace.yaml` sets `minimumReleaseAge` to 72 hours and lists the only dependencies allowed to run install scripts (`onlyBuiltDependencies`).
 
 ### Acceptance Test Modes
 
@@ -172,31 +212,33 @@ Environment variables for remote CDP mode:
 
 When `CDP_ENDPOINT` is set, `playwright.config.ts` skips `webServer` startup (no local kernel/Vite), uses `PREVIEW_URL` as `baseURL`, and the test fixture connects via `chromium.connectOverCDP()` instead of launching a local browser.
 
-### Preview D1 Provisioning
-
-The preview environment uses a placeholder `database_id = "preview"` in `wrangler.toml`. Before each preview deploy, `scripts/ensure-preview-d1.mjs` runs to:
-
-1. List existing D1 databases via `wrangler d1 list --json`
-2. Create `gctrl-board-preview-db` if it doesn't exist
-3. Patch `wrangler.toml` with the real database UUID
-
-This handles wrangler's mixed stdout (telemetry banners before JSON) by extracting the JSON array/object from the raw output using Node.js.
-
 ### Deploy (`.github/workflows/deploy.yml`)
 
-Three jobs:
+Three jobs. Each job that reaches the account first writes `wrangler.deploy.toml` from repository variables ([Account-specific values](#account-specific-values)).
 
-- **`preview`** (PR only) — provisions preview D1, runs migrations, deploys with `--env preview`, comments the preview URL on the PR. Outputs `deployment-url` for downstream jobs.
-- **`acceptance-cdp`** (PR only, `needs: preview`) — health-checks the preview URL, cleans D1 test data, runs Playwright acceptance tests using Cloudflare Browser Rendering (CDP over WSS). Skips tests requiring kernel-only endpoints (`agent-integration`, `markdown-sync`). No browser install needed.
-- **`deploy`** (main only) — triggered by `workflow_run` after CI succeeds, or `workflow_dispatch` for manual deploy. Downloads `board-web-dist` artifact from CI, runs `wrangler deploy`, health checks the deployed URL.
+- **`preview`** (PR only) — builds the web assets, runs the preview D1 migrations, deploys with `--env preview`, comments the preview URL on the PR. Outputs `deployment-url` for downstream jobs. PR code runs in this job, so it holds `CLOUDFLARE_PREVIEW_API_TOKEN`, a token scoped to the preview Worker and preview database.
+- **`acceptance`** (PR only, `needs: preview`) — health-checks the preview URL, runs `test/deploy-smoke.test.ts` against it, cleans D1 test data, runs Playwright acceptance tests using Cloudflare Browser Rendering (CDP over WSS). Skips tests requiring kernel-only endpoints (`agent-integration`, `markdown-sync`). The health check, the smoke tests and the Playwright run send the preview Access service token (`CF-Access-Client-Id` / `CF-Access-Client-Secret`); Playwright adds the headers only to requests for the preview origin.
+- **`deploy`** (production) — runs on `workflow_run` only for a successful CI run of a push to `main` in this repository, and on `workflow_dispatch` only from `main`. Checks out the commit CI tested, builds the web assets, runs `wrangler deploy`, and health-checks the deployed URL with the production Access service token.
 
-### Required Secrets
+Every action is pinned to a commit SHA, every checkout drops its token (`persist-credentials: false`), the workflow-level token has no permissions, and each job grants only what it uses.
 
-| Secret | Purpose |
-|--------|---------|
-| `CLOUDFLARE_API_TOKEN` | Wrangler deploy, D1 provisioning/migrations |
-| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account identifier |
-| `CF_BROWSER_RENDERING_TOKEN` | Cloudflare API token with `Browser Rendering - Edit` permission for CDP acceptance tests |
+### Required secrets and variables
+
+| Name | Kind | Purpose |
+|------|------|---------|
+| `CLOUDFLARE_API_TOKEN` | secret | Production Worker deploy (`deploy` job) |
+| `CLOUDFLARE_PREVIEW_API_TOKEN` | secret | Preview Worker deploy, preview D1 migrations and cleanup; no access to production resources |
+| `CLOUDFLARE_ACCOUNT_ID` | secret | Cloudflare account identifier |
+| `CF_BROWSER_RENDERING_TOKEN` | secret | Cloudflare API token with `Browser Rendering - Edit` permission for CDP acceptance tests |
+| `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` | secret | Access service token admitted by the production Worker's Access policy (health check) |
+| `CF_ACCESS_PREVIEW_CLIENT_ID`, `CF_ACCESS_PREVIEW_CLIENT_SECRET` | secret | Access service token admitted only by the preview Worker's Access policy |
+| `BOARD_D1_DATABASE_ID` | variable | Production D1 database id |
+| `BOARD_PREVIEW_D1_DATABASE_ID` | variable | Preview D1 database id |
+| `CF_ACCESS_TEAM_DOMAIN` | variable | Access team domain, `https://<team>.cloudflareaccess.com` |
+| `BOARD_ACCESS_AUD` | variable | Audience tag of the production Worker's Access application |
+| `BOARD_PREVIEW_ACCESS_AUD` | variable | Audience tag of the preview Worker's Access application |
+
+`apps/uebermensch-pages` deploys by hand with `pnpm deploy`, which reads `CF_ACCESS_TEAM_DOMAIN`, `UEBERMENSCH_ACCESS_AUD` and `UEBERMENSCH_R2_BUCKET` from the environment.
 
 ### Future: Further Cloudflare Shift
 

@@ -7,7 +7,7 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro build && wrangler dev",
-    "deploy": "astro build && wrangler deploy",
+    "deploy": "astro build && bash ../../scripts/wrangler-deploy-config.sh . vars:ACCESS_TEAM_DOMAIN=CF_ACCESS_TEAM_DOMAIN vars:ACCESS_AUD=UEBERMENSCH_ACCESS_AUD r2_buckets:bucket_name=UEBERMENSCH_R2_BUCKET && wrangler deploy --config wrangler.deploy.toml",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "astro check"

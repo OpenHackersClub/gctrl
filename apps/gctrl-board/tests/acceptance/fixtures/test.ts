@@ -10,6 +10,7 @@
  */
 
 import { test as base, expect, chromium, type Browser } from "@playwright/test"
+import { accessHeaders, accessOrigin } from "./access"
 
 // Module-level singleton: Cloudflare Browser Rendering's free tier
 // rate-limits connectOverCDP (new session per connect, 3 concurrent,
@@ -193,6 +194,23 @@ export const test = base.extend<BoardFixtures>({
     },
     { scope: "worker", timeout: 120_000 },
   ],
+
+  /**
+   * Remote mode behind Cloudflare Access: add the service-token headers to
+   * requests for the preview origin only. Playwright's `extraHTTPHeaders`
+   * would send them to every origin the page loads.
+   */
+  context: async ({ context }, use) => {
+    const origin = accessOrigin()
+    const headers = accessHeaders()
+    if (origin && Object.keys(headers).length > 0) {
+      await context.route(
+        (url) => url.origin === origin,
+        (route) => route.continue({ headers: { ...route.request().headers(), ...headers } })
+      )
+    }
+    await use(context)
+  },
 
   kernel: async ({}, use) => {
     const previewUrl = process.env.PREVIEW_URL
