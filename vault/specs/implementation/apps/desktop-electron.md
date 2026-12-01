@@ -1,7 +1,7 @@
 # gctrl Desktop — Electron Implementation
 
-> [!info] GPUI replacement proposed
-> [adr-desktop-gpui.md](../../architecture/apps/adr-desktop-gpui.md) proposes replacing this Electron build with a native GPUI app, specified in [desktop-gpui.md](desktop-gpui.md). This document describes the shipping Electron build until the cutover slice ([#258](https://github.com/OpenHackersClub/gctrl/issues/258)) merges.
+> [!info] GPUI replacement planned
+> [adr-desktop-gpui.md](../../architecture/apps/adr-desktop-gpui.md) replaces this Electron build with a native GPUI app, specified in [desktop-gpui.md](desktop-gpui.md). This document describes the shipping Electron build until the cutover slice ([#258](https://github.com/OpenHackersClub/gctrl/issues/258)) merges.
 
 Implementation reference for the Electron-based macOS distribution. The architecture, layer boundaries, and stack-choice rationale live in [architecture/apps/gctrl-desktop.md](../../architecture/apps/gctrl-desktop.md). This document covers concrete tooling, project layout, build pipeline, signing/notarization, auto-update, and CI.
 

@@ -1,9 +1,9 @@
 # ADR: Desktop App on GPUI
 
-- **Status:** Proposed
-- **Date:** 2026-11-29
+- **Status:** Accepted
+- **Date:** 2026-12-01
 - **Specs:** [gctrl-desktop-gpui.md](gctrl-desktop-gpui.md), [desktop-gpui.md](../../implementation/apps/desktop-gpui.md)
-- **Supersedes on acceptance:** [gctrl-desktop.md § Tech Stack Decision: Electron](gctrl-desktop.md#tech-stack-decision-electron)
+- **Supersedes:** [gctrl-desktop.md § Tech Stack Decision: Electron](gctrl-desktop.md#tech-stack-decision-electron)
 
 ## Context
 
@@ -17,14 +17,14 @@
 
 Build the desktop app as a native GPUI app (`gpui-component =0.11.0`, which pins `gpui-pre =0.3.14`) with a native view for every desktop route except the inbox. The board SPA stays the UI of the web and cloud modes. Electron sources are removed at the cutover slice ([#258](https://github.com/OpenHackersClub/gctrl/issues/258)), after the GPUI build meets the parity and performance budgets in [desktop-gpui.md](../../implementation/apps/desktop-gpui.md).
 
-TODO(operator): confirm GPUI over Dioxus Desktop. With the window closed the two use 54 MB and 57 MB ([§ Criteria](#criteria)), so resident cost no longer separates them; the choice is GPUI's lead with a window open and on launch, against Dioxus Desktop's HTML and CSS views and its built-in status item and bundler. The specs and slices assume GPUI until this is resolved.
+GPUI is chosen over Dioxus Desktop on framework longevity ([§ Criteria](#criteria), criterion 3). With the window closed the two use 54 MB and 57 MB, so resident cost does not separate them. GPUI is the UI framework of the Zed editor, maintained by the company that ships that editor on it. Dioxus's future is the less certain of the two: its next renderer, Blitz, is pre-alpha, and 0.8 is in alpha. GPUI's lead with a window open (72 MB in 1 process against 97 MB in 4) and on launch (350 ms against 641 ms) supports the choice.
 
 ## Options Considered
 
 | Option | Buys | Costs |
 | --- | --- | --- |
 | Keep Electron | One UI codebase for desktop, web and cloud; no migration | The most memory with no window (89 MB, 3 processes); V8 JIT entitlements; a 414 MB Electron framework in the bundle |
-| GPUI native (proposed) | One process; least memory with no window (54 MB); one Metal renderer with no GPU-memory spikes in any run | A second UI codebase: about 7,000 lines of SPA pages and components (excluding the inbox) are reimplemented, and later view changes are made twice; pre-1.0 framework tied to Zed, with breaking changes between snapshots; no status-item API and no built-in text input, filled by `tray-icon` and `gpui-component`; builds need full Xcode and Metal; 0.3–0.5 % idle CPU with a window open |
+| GPUI native (chosen) | One process; least memory with no window (54 MB); one Metal renderer with no GPU-memory spikes in any run; maintained by the company whose editor is built on it | A UI codebase separate from the web SPA; pre-1.0 framework whose APIs follow Zed's needs, with breaking changes between snapshots; no status-item API and no built-in text input, filled by `tray-icon` and `gpui-component`; builds need full Xcode and Metal; 0.3–0.5 % idle CPU with a window open |
 | Dioxus Desktop 0.7 (Rust components, WKWebView via wry 0.53) | Views are HTML and CSS, so the SPA's markup and Tailwind classes port with little change; the same components can target Dioxus's web renderer, so desktop and web could share one Rust codebase; status item (`tray-icon` re-export), menus (`muda`), multiple windows, global shortcuts and `dx bundle` with `codesign` and `notarytool` are built in; WebKit supplies text input and IME | Four processes with a window open (app, WebContent, GPU, Networking) and three with it closed; the slowest launch at 500 cards (641 ms); DOM edits cross a localhost WebSocket; open-URL events arrive only through tao's `Event::Opened` in a custom event handler, and cold-launch delivery is unverified; sharing a codebase with web means rewriting the SPA too |
 | Dioxus Native 0.7 (Blitz 0.2, Vello on wgpu) | One process with no web view; HTML and CSS views | Blitz 0.2 describes itself as pre-alpha; no drag, wheel or focus events; no status item, menu or multi-window API; the most memory measured (240 MB at 500 cards, 176 MB of it GPU memory) and the slowest at 5,000 cards (1,152 ms) |
 | egui (eframe 0.37, wgpu) | Least memory and fastest launch with a window open (64 MB, 325 ms); 0.0 % idle CPU; built-in text input, in-app drag and drop, tables, virtualized lists and AccessKit | winit 0.30 has no open-URL event and panics if its app delegate is replaced, so receiving `gctrl://` links and the link router's URLs ([#228](https://github.com/OpenHackersClub/gctrl/issues/228)) needs an unverified Apple Event handler; eframe exits when its window closes, so a menu-bar app hides the window instead; no CSS, and a native look is a non-goal; no status item, Login Item or notifications; occasional GPU-memory spikes (3 of 15 launch runs) |
@@ -33,10 +33,12 @@ TODO(operator): confirm GPUI over Dioxus Desktop. With the window closed the two
 
 ## Criteria
 
-1. **Resident cost** (deciding): memory summed over all app processes, process count and idle CPU, because the app runs from login to logout, mostly with no window open.
+1. **Resident cost**: memory summed over all app processes, process count and idle CPU, because the app runs from login to logout, mostly with no window open.
 2. **Launch to content**: exec to the first frame that shows data.
-3. **Maintenance**: how many UI codebases, and how often the framework breaks.
+3. **Longevity** (deciding between GPUI and Dioxus Desktop): confidence that the framework is maintained for the app's lifetime, and how often it breaks.
 4. **macOS coverage**: status item, open-URL events, Login Item, activation policy, menus, notifications, accessibility.
+
+Migration effort is not a criterion. The lines to port, the number of UI codebases and how closely a framework reuses the SPA's markup are recorded under [§ Options Considered](#options-considered) and do not weigh in the decision.
 
 Measured in [§ Benchmark](#benchmark) at 500 cards:
 
@@ -45,16 +47,15 @@ Measured in [§ Benchmark](#benchmark) at 500 cards:
 | 1. Window closed | 89 MB, 3 processes | 54 MB, 1 | 65 MB, 1 (hidden) | 57 MB, 3 | not supported |
 | 1. Window open | 140 MB, 4, 0.2 % CPU | 72 MB, 1, 0.5 % | 64 MB, 1, 0.0 % | 97 MB, 4, 0.2 % | 240 MB, 1, 0.0 % |
 | 2. Launch to first frame | 580 ms | 350 ms | 325 ms | 641 ms | 512 ms (commit) |
-| 3. UI codebases | 1 | 2 | 2 | 2, or 1 if the web moves to Dioxus | 2 |
-| 3. Framework status | Stable | Pre-1.0 snapshot tied to Zed | 0.x, breaking releases | 0.7 stable, 0.8 alpha | Pre-alpha |
+| 3. Framework status | Stable | Pre-1.0 snapshot; Zed ships on it | 0.x, breaking releases | 0.7 stable, 0.8 alpha; next renderer pre-alpha | Pre-alpha |
 | 4. Gaps for gctrl | None | Status item, Login Item | Open-URL events, status item, Login Item, notifications, windowless mode | Login Item, notifications; cold-launch URL delivery unverified | Drag, wheel and focus events; status item, menus, windows |
 
 - Dioxus Native fails criterion 4: without drag events and a multi-window API it cannot host the boards.
 - egui fails criterion 4 on open-URL events. The link router ([#228](https://github.com/OpenHackersClub/gctrl/issues/228)) makes gctrl-desktop the default browser, so the app must receive every URL macOS opens.
 - Electron loses criterion 1 to every Rust option except Dioxus Native.
-- GPUI and Dioxus Desktop tie on criterion 1 with the window closed (54 MB and 57 MB). GPUI leads with a window open (72 MB in 1 process against 97 MB in 4) and on criterion 2 (350 ms against 641 ms). Dioxus Desktop leads on criterion 3, through HTML and CSS views and a possible single codebase with the web, and on criterion 4, through its built-in status item and bundler.
+- GPUI and Dioxus Desktop tie on criterion 1 with the window closed (54 MB and 57 MB). GPUI leads with a window open (72 MB in 1 process against 97 MB in 4), on criterion 2 (350 ms against 641 ms) and on criterion 3. Dioxus Desktop leads on criterion 4 through its built-in status item and bundler; GPUI fills those gaps with `tray-icon`, `muda` and `objc2-service-management`.
 
-The proposal stays GPUI on the window-open and launch margins. The TODO in [§ Decision](#decision) holds it open, because criterion 1, which was meant to decide, no longer separates GPUI from Dioxus Desktop.
+Criterion 3 decides between GPUI and Dioxus Desktop; the window-open and launch margins support it.
 
 ## Benchmark
 
@@ -109,5 +110,5 @@ Limits of the measurement:
 ## Consequences
 
 - **Easier:** one app process; no JIT entitlements; kernel and desktop share one language and toolchain; the status item and menus are native AppKit objects.
-- **Harder:** desktop and web views diverge; each SPA change that affects a desktop route needs a matching GPUI change until the web mode drops that route. Desktop view tests move from Vitest and Playwright to `#[gpui::test]`. Build machines need full Xcode and the Metal Toolchain. Each `gpui-component` upgrade moves the `gpui-pre` snapshot and can break APIs, so upgrades are deliberate, one per PR.
+- **Harder:** GPUI's APIs follow what Zed needs, so features Zed does not use (status item, Login Item) come from other crates or from gctrl, and a Zed refactor can break them. Desktop and web views diverge; each SPA change that affects a desktop route needs a matching GPUI change until the web mode drops that route. Desktop view tests move from Vitest and Playwright to `#[gpui::test]`. Build machines need full Xcode and the Metal Toolchain. Each `gpui-component` upgrade moves the `gpui-pre` snapshot and can break APIs, so upgrades are deliberate, one per PR.
 - **Expensive to reverse:** after cutover deletes `apps/gctrl-desktop/src`, returning to Electron means rebuilding its main process (status item, sidecar, URL scheme, Login Item, vault, updater). The SPA is unaffected, so the renderer side costs nothing to restore.

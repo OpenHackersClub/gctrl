@@ -1,6 +1,6 @@
 # gctrl Desktop — GPUI Implementation
 
-> [!info] Status: Proposed
+> [!info] Status: Planned
 > Architecture: [gctrl-desktop-gpui.md](../../architecture/apps/gctrl-desktop-gpui.md). Decision: [adr-desktop-gpui.md](../../architecture/apps/adr-desktop-gpui.md). Slices: [ROADMAP § Desktop on GPUI](../../gctrl/ROADMAP.md#desktop-on-gpui--planned).
 
 ## Project Layout

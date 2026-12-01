@@ -1,6 +1,6 @@
 # gctrl Desktop on GPUI
 
-> [!info] Status: Proposed
+> [!info] Status: Planned
 > Decision record: [adr-desktop-gpui.md](adr-desktop-gpui.md). Slices: [ROADMAP § Desktop on GPUI](../../gctrl/ROADMAP.md#desktop-on-gpui--planned). Until the cutover slice merges, the shipping app is the Electron build in [gctrl-desktop.md](gctrl-desktop.md).
 
 gctrl Desktop is a native macOS app written in Rust on [GPUI](https://www.gpui.rs/). It renders every desktop view with GPUI elements, owns the menu-bar status item and the `gctrl://` URL scheme, and supervises the kernel sidecar. It contains no browser engine and no JavaScript runtime. Implementation detail lives in [desktop-gpui.md](../../implementation/apps/desktop-gpui.md).
