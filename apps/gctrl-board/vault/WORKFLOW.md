@@ -144,28 +144,29 @@ pnpm dev
 wrangler dev
 ```
 
+`wrangler.toml` holds local placeholders for the D1 ids and the Access settings; `wrangler dev` and the Workers tests run on them, against a local D1. Local dev serves `/api/*` without Access when `.dev.vars` sets `ALLOW_ANONYMOUS=true`.
+
 ### Manual deploy
 
+`pnpm deploy` and `pnpm deploy:preview` first write `wrangler.deploy.toml` (git-ignored) with `scripts/wrangler-deploy-config.sh`, from the same variables CI uses ([deployment.md § Required secrets and variables](../../../vault/specs/implementation/apps/deployment.md#required-secrets-and-variables)). Other commands that reach the account take `--config wrangler.deploy.toml`.
+
 ```sh
-# Production
+# Production: CF_ACCESS_TEAM_DOMAIN, BOARD_ACCESS_AUD, BOARD_D1_DATABASE_ID
 pnpm deploy
 
-# Preview environment
+# Preview: CF_ACCESS_TEAM_DOMAIN, BOARD_PREVIEW_ACCESS_AUD, BOARD_PREVIEW_D1_DATABASE_ID
 pnpm deploy:preview
 ```
 
 ### CI/CD
 
 - **PR opened/updated** → `deploy.yml` preview job builds web assets and deploys to `gctrl-board-preview` Worker. Preview URL is posted as a PR comment.
-- **Merge to main** → CI passes → `deploy.yml` production job deploys to `gctrl-board` Worker with post-deploy health check.
-- **Manual dispatch** → `deploy.yml` builds from scratch and deploys to production.
+- **Merge to main** → CI passes for the push → `deploy.yml` production job deploys that commit to `gctrl-board` Worker with post-deploy health check.
+- **Manual dispatch from `main`** → `deploy.yml` builds from scratch and deploys to production.
 
-### Required secrets (GitHub Actions)
+### Required secrets and variables (GitHub Actions)
 
-| Secret | Description |
-|--------|-------------|
-| `CLOUDFLARE_API_TOKEN` | Cloudflare API token with Workers + D1 permissions |
-| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account ID |
+See [deployment.md § Required secrets and variables](../../../vault/specs/implementation/apps/deployment.md#required-secrets-and-variables).
 
 ### D1 migrations
 

@@ -16,7 +16,7 @@ The kernel also includes a minimal Rust binary (`gctrl-daemon`) for starting the
 | `gctrl-query` | Guardrailed DuckDB query executor, named queries, raw SQL (opt-in) | `gctrl-core`, `gctrl-storage` |
 | `gctrl-net` | Web fetch, crawl, readability extraction, compaction | `htmd`, `readability`, `scraper`, `url`, `gctrl-core` |
 | `gctrl-proxy` | MITM proxy, traffic logging (stub) | `hudsucker`, `gctrl-core`, `gctrl-storage` |
-| `gctrl-sync` | R2 cloud sync, Parquet export (stub) | `arrow`, `parquet`, `gctrl-core`, `gctrl-storage` |
+| `gctrl-sync` | R2 cloud sync, Parquet export (stub) | `duckdb`, `reqwest`, `gctrl-core`, `gctrl-storage` |
 | `gctrl-cli` | Minimal daemon binary (`gctrl serve`) | `clap`, `tokio`, all kernel crates |
 
 ## Dependency Graph
@@ -126,7 +126,7 @@ Composable policy chain via trait objects:
 
 ### gctrl-sync (Sync Engine)
 
-- Export DuckDB rows to Parquet via `arrow` + `parquet`
+- Export DuckDB rows to Parquet with DuckDB's `COPY ... TO ... (FORMAT PARQUET)`
 - Upload to R2 via S3-compatible API
 - Partition: `r2://{workspace}/{device}/traces/{timestamp}.parquet`
 - Modes: periodic, on-session-end, manual push/pull

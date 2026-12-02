@@ -1,3 +1,28 @@
 packages:
   - "shell/*"
   - "apps/*"
+
+# A version must be public for 72 hours (in minutes) before pnpm resolves
+# it, so a compromised release is usually unpublished before pnpm can pick
+# it up.
+minimumReleaseAge: 4320
+
+# Dependency install scripts run only for these packages; the rest ship
+# prebuilt binaries through optional dependencies.
+onlyBuiltDependencies:
+  - esbuild
+  - workerd
+ignoredBuiltDependencies:
+  - "@parcel/watcher"
+  - nx
+  - sharp
+
+# Security fixes inside the same major for transitive packages that a tool
+# pins to an exact older version (nx, miniflare, wrangler).
+overrides:
+  "axios@>=1.0.0 <1.20.0": ^1.20.0
+  "brace-expansion@>=5.0.0 <5.0.11": ^5.0.11
+  "follow-redirects@>=1.0.0 <1.16.2": ^1.16.2
+  "smol-toml@>=1.0.0 <1.7.1": ^1.7.1
+  "undici@>=7.0.0 <7.30.1": ^7.30.1
+  "ws@>=8.0.0 <8.23.0": ^8.23.0

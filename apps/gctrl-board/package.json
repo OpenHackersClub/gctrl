@@ -9,8 +9,8 @@
     "build": "tsup src/index.ts --format esm --dts",
     "dev": "vite --config web/vite.config.ts",
     "build:web": "vite build --config web/vite.config.ts",
-    "deploy": "wrangler deploy",
-    "deploy:preview": "wrangler deploy --env preview",
+    "deploy": "bash ../../scripts/wrangler-deploy-config.sh . vars:ACCESS_TEAM_DOMAIN=CF_ACCESS_TEAM_DOMAIN vars:ACCESS_AUD=BOARD_ACCESS_AUD d1_databases:database_id=BOARD_D1_DATABASE_ID && wrangler deploy --config wrangler.deploy.toml",
+    "deploy:preview": "bash ../../scripts/wrangler-deploy-config.sh . env.preview.vars:ACCESS_TEAM_DOMAIN=CF_ACCESS_TEAM_DOMAIN env.preview.vars:ACCESS_AUD=BOARD_PREVIEW_ACCESS_AUD env.preview.d1_databases:database_id=BOARD_PREVIEW_D1_DATABASE_ID && wrangler deploy --env preview --config wrangler.deploy.toml",
     "test": "vitest run",
     "test:workers": "vitest run --config vitest.config.workers.ts",
     "test:watch": "vitest",
@@ -29,7 +29,7 @@
     "@radix-ui/react-tooltip": "^1.2.8",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "effect": "^3.14.0",
+    "effect": "^3.22.5",
     "lucide-react": "^1.11.0",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
@@ -37,7 +37,7 @@
     "tw-animate-css": "^1.4.0"
   },
   "devDependencies": {
-    "@cloudflare/vitest-pool-workers": "^0.9.0",
+    "@cloudflare/vitest-pool-workers": "^0.12.21",
     "@cloudflare/workers-types": "^4.20260405.1",
     "@playwright/test": "^1.60.0",
     "@tailwindcss/vite": "^4.2.2",
@@ -48,7 +48,7 @@
     "tailwindcss": "^4.2.2",
     "tsup": "^8.0.0",
     "typescript": "^5.7",
-    "vite": "^8.0.3",
-    "vitest": "^3.0.0"
+    "vite": "^8.4.0",
+    "vitest": "^3.2.7"
   }
 }

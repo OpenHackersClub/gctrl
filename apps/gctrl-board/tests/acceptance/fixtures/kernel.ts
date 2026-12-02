@@ -10,6 +10,8 @@
  *  - Query analytics to validate telemetry pipeline
  */
 
+import { accessHeaders, accessOrigin } from "./access"
+
 const DEFAULT_KERNEL_URL = `http://localhost:${process.env.GCTRL_KERNEL_PORT ?? 14318}`
 
 // ── Response types ──
@@ -75,9 +77,12 @@ export class KernelTestClient {
   constructor(private readonly baseUrl = DEFAULT_KERNEL_URL) {}
 
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
+    // A deployed Worker behind Cloudflare Access needs the service token.
+    const access =
+      new URL(this.baseUrl).origin === accessOrigin() ? accessHeaders() : {}
     const res = await fetch(`${this.baseUrl}${path}`, {
       ...init,
-      headers: { "Content-Type": "application/json", ...init?.headers },
+      headers: { "Content-Type": "application/json", ...access, ...init?.headers },
     })
     if (!res.ok) {
       const text = await res.text()

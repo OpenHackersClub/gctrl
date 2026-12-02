@@ -73,10 +73,6 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 # UUID
 uuid = { version = "1", features = ["v4", "serde"] }
 
-# Arrow/Parquet (for R2 sync)
-arrow = "54"
-parquet = "54"
-
 # MITM Proxy
 hudsucker = "0.24"
 

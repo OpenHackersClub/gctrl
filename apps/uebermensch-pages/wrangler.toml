@@ -7,6 +7,17 @@ compatibility_flags = ["nodejs_compat"]
 directory = "./dist"
 binding = "ASSETS"
 
+# Account-specific values are not committed. The values below are local
+# placeholders for `astro dev` / `wrangler dev` (local dev sets
+# ALLOW_ANONYMOUS in .dev.vars). `pnpm run deploy` writes
+# wrangler.deploy.toml with scripts/wrangler-deploy-config.sh from
+# CF_ACCESS_TEAM_DOMAIN, UEBERMENSCH_ACCESS_AUD and UEBERMENSCH_R2_BUCKET.
+
+# Cloudflare Access: team domain and application audience tag.
+[vars]
+ACCESS_TEAM_DOMAIN = ""
+ACCESS_AUD = ""
+
 [[r2_buckets]]
 binding = "VAULT"
-bucket_name = "gctrl-vault"
+bucket_name = "local-vault"

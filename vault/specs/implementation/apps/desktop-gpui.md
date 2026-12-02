@@ -201,7 +201,7 @@ https://updates.gctrl.dev/mac/
 └── gctrl-<version>-mac.zip     # ditto zip of the Developer ID signed gctrl.app
 ```
 
-`release-mac.yml` uploads the zip before `latest.json`, so the manifest never names a missing file. It skips the upload when the R2 secrets are absent or the build is ad hoc signed. The GitHub Release for the tag carries the same zip and `latest.json` next to the DMG.
+`release-mac.yml` publishes only from a `v*` tag. It uploads the zip before `latest.json`, so the manifest never names a missing file, and skips the upload when the R2 secrets are absent or the build is ad hoc signed. The GitHub Release for the tag carries the same zip and `latest.json` next to the DMG.
 
 ## Packaging
 
@@ -210,7 +210,7 @@ https://updates.gctrl.dev/mac/
 3. The hardened runtime is on. The app requests no `allow-jit` or `allow-unsigned-executable-memory` entitlement; `entitlements.plist` grants only `com.apple.security.automation.apple-events`. The app is not sandboxed, so it needs no network entitlement.
 4. Release builds compile Metal shaders at build time; the `runtime_shaders` feature is for dev builds only, because it compiles shaders on every launch. Build machines need the Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`).
 5. Signing and notarization use `codesign` and `xcrun notarytool` with the credentials in [§ Code Signing and Notarization](#code-signing-and-notarization). Without `GCTRL_SIGN_IDENTITY` the bundle is signed ad hoc and not notarized. The DMG is built with `hdiutil`.
-6. `scripts/bundle.sh` runs the whole sequence and writes `dist/gctrl.app`, the DMG, and the feed's zip and `latest.json`. `--arch native` builds for the host architecture only; `--skip-kernel` and `GCTRL_KERNEL_BIN` skip the kernel build.
+6. `scripts/bundle.sh` runs the whole sequence and writes `dist/gctrl.app`, the DMG, and the feed's zip and `latest.json`. `--arch native` builds for the host architecture only; `--skip-kernel` and `GCTRL_KERNEL_BIN` skip the kernel build. `--stage` splits the sequence: `build` compiles and assembles `dist/gctrl.app`, signed ad hoc; `package` signs an existing `dist/gctrl.app` with `GCTRL_SIGN_IDENTITY`, notarizes it and writes the DMG, zip and `latest.json`; `all` (the default) runs both. `package` takes the bundle identifier and version from the checkout and refuses a bundle whose `Info.plist` differs.
 
 ## Code Signing and Notarization
 
@@ -234,7 +234,12 @@ https://updates.gctrl.dev/mac/
 
 ### CI secrets
 
-`.github/workflows/release-mac.yml` runs on `v*` tags and on manual dispatch, on a macOS runner with full Xcode.
+`.github/workflows/release-mac.yml` runs on `v*` tags and on manual dispatch, on macOS runners with full Xcode, in two jobs:
+
+1. **`build`** compiles the app and the kernel (`bundle.sh --stage build`), runs the ad-hoc `package` stage as a smoke test, and uploads `gctrl.app` as a tar artifact. It has a read-only token and no secrets, so no build script or proc macro sees signing material.
+2. **`publish`** runs only for `refs/tags/v*`, in the `release` GitHub environment. It checks out the tagged source, unpacks the artifact, imports the certificate into a temporary keychain that locks after 15 minutes idle, runs `bundle.sh --stage package`, attaches the DMG, zip and `latest.json` to the GitHub Release with `gh`, and publishes the update feed. A final step that always runs deletes the keychain and the `.p8` key.
+
+A manual dispatch from a branch runs `build` only. The secrets below are environment secrets of `release`, whose deployment rule admits only `v*` tags.
 
 | Secret | Use |
 | --- | --- |
@@ -244,7 +249,7 @@ https://updates.gctrl.dev/mac/
 | `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | Passed through to `bundle.sh` |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT`, `R2_BUCKET` | Update-feed upload ([§ Updates](#updates)); optional |
 
-Without `MAC_CSC_LINK` the workflow produces an ad-hoc-signed smoke build, attaches it to the release on a tag, and skips the feed upload.
+Without `MAC_CSC_LINK` the `publish` job attaches the ad-hoc-signed build to the release and skips the feed upload.
 
 ### Verification
 

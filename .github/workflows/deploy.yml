@@ -1,8 +1,10 @@
 name: Deploy Board
 
 on:
-  # Gate on CI: only deploy after CI workflow succeeds on main
-  workflow_run:
+  # Gate on CI: deploy after the CI workflow succeeds for a push to main.
+  # The `deploy` job checks the triggering run's event, repository and
+  # conclusion, so runs started by pull requests or forks never deploy.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: ["CI"]
     branches: [main]
     types: [completed]
@@ -11,15 +13,29 @@ on:
     paths:
       - "apps/gctrl-board/**"
       - ".github/workflows/deploy.yml"
-  # Manual trigger (builds from scratch, no CI gate)
+      - "scripts/wrangler-deploy-config.sh"
+  # Manual production deploy from main (builds from scratch, no CI gate)
   workflow_dispatch:
+
+permissions: {}
 
 concurrency:
   group: deploy-board-${{ github.event.pull_request.number || 'production' }}
   cancel-in-progress: true
 
+# Account-specific values are not committed (apps/gctrl-board/wrangler.toml
+# holds local placeholders). Each job that reaches the account first writes
+# wrangler.deploy.toml from repository variables with
+# scripts/wrangler-deploy-config.sh.
+#
+# The Worker sits behind Cloudflare Access. Health checks, smoke tests and
+# acceptance tests send an Access service token: a preview-only token in the
+# PR jobs, which run PR code, and a production token in `deploy`.
+
 jobs:
   # ── Preview deploy (PR) ──
+  # PR code runs here, so the job holds a token scoped to the preview Worker
+  # and preview database only.
   preview:
     name: Deploy preview
     runs-on: ubuntu-24.04
@@ -33,7 +49,9 @@ jobs:
       deployment-url: ${{ steps.deploy.outputs.deployment-url }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js + pnpm
         uses: ./.github/actions/setup-node
@@ -42,29 +60,44 @@ jobs:
         run: pnpm build:web
         working-directory: apps/gctrl-board
 
+      - name: Write deploy config
+        env:
+          CF_ACCESS_TEAM_DOMAIN: ${{ vars.CF_ACCESS_TEAM_DOMAIN }}
+          BOARD_PREVIEW_ACCESS_AUD: ${{ vars.BOARD_PREVIEW_ACCESS_AUD }}
+          BOARD_PREVIEW_D1_DATABASE_ID: ${{ vars.BOARD_PREVIEW_D1_DATABASE_ID }}
+        run: >-
+          bash scripts/wrangler-deploy-config.sh apps/gctrl-board
+          env.preview.vars:ACCESS_TEAM_DOMAIN=CF_ACCESS_TEAM_DOMAIN
+          env.preview.vars:ACCESS_AUD=BOARD_PREVIEW_ACCESS_AUD
+          env.preview.d1_databases:database_id=BOARD_PREVIEW_D1_DATABASE_ID
+
       - name: Run D1 migrations on preview
         working-directory: apps/gctrl-board
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PREVIEW_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: pnpm exec wrangler d1 migrations apply gctrl-board-preview-db --env preview --remote
+        run: >-
+          pnpm exec wrangler d1 migrations apply gctrl-board-preview-db
+          --env preview --remote --config wrangler.deploy.toml
 
       - name: Deploy preview to Cloudflare Workers
         id: deploy
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3.15.0
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          apiToken: ${{ secrets.CLOUDFLARE_PREVIEW_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: apps/gctrl-board
-          command: deploy --env preview
+          command: deploy --env preview --config wrangler.deploy.toml
 
       - name: Comment preview URL on PR
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        env:
+          DEPLOY_URL: ${{ steps.deploy.outputs.deployment-url }}
         with:
           script: |
-            const url = '${{ steps.deploy.outputs.deployment-url }}';
+            const url = process.env.DEPLOY_URL;
             if (!url) return;
-            const body = `### Preview deploy\n\n${url}\n\nDeployed from commit ${{ github.sha }}`;
+            const body = `### Preview deploy\n\n${url}\n\nDeployed from commit ${context.sha}`;
             const { data: comments } = await github.rest.issues.listComments({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -109,21 +142,33 @@ jobs:
       contents: read
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js + pnpm
         uses: ./.github/actions/setup-node
 
       - name: Health check preview deploy
+        env:
+          DEPLOY_URL: ${{ needs.preview.outputs.deployment-url }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_PREVIEW_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_PREVIEW_CLIENT_SECRET }}
         run: |
-          DEPLOY_URL="${{ needs.preview.outputs.deployment-url }}"
           if [ -z "$DEPLOY_URL" ]; then
             echo "::error::No deployment URL from preview job"
             exit 1
           fi
+          # The headers go through stdin, not argv.
+          HEADERS="${RUNNER_TEMP}/access-headers"
+          : > "$HEADERS"
+          if [ -n "$CF_ACCESS_CLIENT_ID" ] && [ -n "$CF_ACCESS_CLIENT_SECRET" ]; then
+            printf 'CF-Access-Client-Id: %s\nCF-Access-Client-Secret: %s\n' \
+              "$CF_ACCESS_CLIENT_ID" "$CF_ACCESS_CLIENT_SECRET" > "$HEADERS"
+          fi
           echo "Checking $DEPLOY_URL ..."
           for i in 1 2 3 4 5; do
-            STATUS=$(curl -s -o /dev/null -w '%{http_code}' "$DEPLOY_URL/api/board/projects" --max-time 10 || true)
+            STATUS=$(curl -s -o /dev/null -w '%{http_code}' -H @- "$DEPLOY_URL/api/board/projects" --max-time 10 < "$HEADERS" || true)
             if [ "$STATUS" = "200" ]; then
               echo "Health check passed (HTTP $STATUS)"
               exit 0
@@ -134,13 +179,29 @@ jobs:
           echo "::error::Health check failed after 5 attempts (last HTTP $STATUS)"
           exit 1
 
+      - name: Deploy smoke tests
+        working-directory: apps/gctrl-board
+        env:
+          DEPLOY_URL: ${{ needs.preview.outputs.deployment-url }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_PREVIEW_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_PREVIEW_CLIENT_SECRET }}
+        run: pnpm exec vitest run test/deploy-smoke.test.ts
+
+      - name: Write deploy config
+        env:
+          BOARD_PREVIEW_D1_DATABASE_ID: ${{ vars.BOARD_PREVIEW_D1_DATABASE_ID }}
+        run: >-
+          bash scripts/wrangler-deploy-config.sh apps/gctrl-board
+          env.preview.d1_databases:database_id=BOARD_PREVIEW_D1_DATABASE_ID
+
       - name: Clean D1 test data
         working-directory: apps/gctrl-board
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PREVIEW_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           pnpm exec wrangler d1 execute gctrl-board-preview-db --env preview --remote \
+            --config wrangler.deploy.toml \
             --command "DELETE FROM issue_events; DELETE FROM comments; DELETE FROM issues; DELETE FROM projects;"
 
       # Installed as a fallback: the fixture prefers CF Browser Rendering
@@ -158,9 +219,11 @@ jobs:
           PREVIEW_URL: ${{ needs.preview.outputs.deployment-url }}
           CDP_ENDPOINT: "wss://api.cloudflare.com/client/v4/accounts/${{ secrets.CLOUDFLARE_ACCOUNT_ID }}/browser-rendering/devtools/browser?keep_alive=600000"
           CF_API_TOKEN: ${{ secrets.CF_BROWSER_RENDERING_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_PREVIEW_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_PREVIEW_CLIENT_SECRET }}
 
       - name: Upload Playwright report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:
           name: playwright-report-preview
@@ -172,16 +235,26 @@ jobs:
     name: Deploy to Cloudflare Workers
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # Skip deploy if CI failed (workflow_run triggers on both success and failure)
+    # workflow_run fires for every CI run on main, whatever started it and
+    # however it ended: deploy only a successful CI run of a push to main in
+    # this repository. A manual run deploys only from main.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      github.event.workflow_run.conclusion == 'success'
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     permissions:
       contents: read
       deployments: write
 
     steps:
-      - uses: actions/checkout@v4
+      # Deploys the commit CI tested, not whatever main points at now.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
 
       # The TS suite (and its web build) now runs offloaded on FlareDispatch,
       # which reports the `flare-dispatch/offload-test` check-run, not a GHA
@@ -197,25 +270,46 @@ jobs:
         run: pnpm build:web
         working-directory: apps/gctrl-board
 
+      - name: Write deploy config
+        env:
+          CF_ACCESS_TEAM_DOMAIN: ${{ vars.CF_ACCESS_TEAM_DOMAIN }}
+          BOARD_ACCESS_AUD: ${{ vars.BOARD_ACCESS_AUD }}
+          BOARD_D1_DATABASE_ID: ${{ vars.BOARD_D1_DATABASE_ID }}
+        run: >-
+          bash scripts/wrangler-deploy-config.sh apps/gctrl-board
+          vars:ACCESS_TEAM_DOMAIN=CF_ACCESS_TEAM_DOMAIN
+          vars:ACCESS_AUD=BOARD_ACCESS_AUD
+          d1_databases:database_id=BOARD_D1_DATABASE_ID
+
       - name: Deploy to Cloudflare Workers
         id: deploy
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3.15.0
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: apps/gctrl-board
-          command: deploy
+          command: deploy --config wrangler.deploy.toml
 
       - name: Post-deploy health check
+        env:
+          DEPLOY_URL: ${{ steps.deploy.outputs.deployment-url }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: |
-          DEPLOY_URL="${{ steps.deploy.outputs.deployment-url }}"
           if [ -z "$DEPLOY_URL" ]; then
             echo "::warning::No deployment URL returned, skipping health check"
             exit 0
           fi
+          # The headers go through stdin, not argv.
+          HEADERS="${RUNNER_TEMP}/access-headers"
+          : > "$HEADERS"
+          if [ -n "$CF_ACCESS_CLIENT_ID" ] && [ -n "$CF_ACCESS_CLIENT_SECRET" ]; then
+            printf 'CF-Access-Client-Id: %s\nCF-Access-Client-Secret: %s\n' \
+              "$CF_ACCESS_CLIENT_ID" "$CF_ACCESS_CLIENT_SECRET" > "$HEADERS"
+          fi
           echo "Checking $DEPLOY_URL ..."
           for i in 1 2 3; do
-            STATUS=$(curl -s -o /dev/null -w '%{http_code}' "$DEPLOY_URL" --max-time 10 || true)
+            STATUS=$(curl -s -o /dev/null -w '%{http_code}' -H @- "$DEPLOY_URL" --max-time 10 < "$HEADERS" || true)
             if [ "$STATUS" = "200" ]; then
               echo "Health check passed (HTTP $STATUS)"
               exit 0
