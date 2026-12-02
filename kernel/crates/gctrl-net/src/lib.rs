@@ -8,6 +8,7 @@ mod crawl;
 mod compact;
 mod storage;
 mod error;
+pub mod guard;
 pub mod render;
 pub mod search;
 

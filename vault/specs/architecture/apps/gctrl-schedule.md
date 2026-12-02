@@ -158,7 +158,7 @@ alert_after_failures, retention_days
 
 1. Cron (incoming or stored) parses via `cron::next_after()`; PATCH that included `cron` recomputes `next_run_at` from `Utc::now()`.
 2. **Mutual exclusion** — if the merged row's `target_kind` is `http`, the merged view MUST NOT carry non-empty `command` / `cwd` / `env_keys`. If `target_kind` is `exec`, the merged view MUST NOT carry non-empty `target_url`. A PATCH that violates this returns 400 — this prevents lateral upgrade of an `http` row by adding a `command` array post-creation.
-3. **Exec gate re-validation** — for `exec` rows, `cfg.exec_enabled` MUST be true AND `argv[0]` (incoming or stored) MUST appear in `cfg.exec_allowed_programs` AND `argv[0]` MUST be absolute AND `cwd` (incoming or stored) MUST be absolute. The handler MUST fetch the stored row first and validate against the merged view — never validate only the incoming partial.
+3. **Exec gate re-validation** — for `exec` rows, `cfg.exec_enabled` MUST be true AND the `command` (incoming or stored) MUST start with every element of one `cfg.exec_allowed_commands` entry AND `argv[0]` MUST be absolute AND `cwd` (incoming or stored) MUST be absolute. The handler MUST fetch the stored row first and validate against the merged view — never validate only the incoming partial.
 4. Unknown keys in the PATCH body MUST be rejected with 400 — fail closed.
 5. Patch on a non-existent id returns 404; concurrent PATCH wins last-writer (no ETag in M1; revisit if observed).
 
@@ -599,7 +599,7 @@ Required tests, mirroring [kernel/scheduler.md § Tests](../kernel/scheduler.md#
 | `PATCH` rejects `target_kind` / `name` / unknown keys with 400 | same |
 | `PATCH` exec-row mutual exclusion: rejects `target_url` carry | same |
 | `PATCH` http-row mutual exclusion: rejects `command` carry | same |
-| `PATCH` re-validates `exec_allowed_programs` with merged view | same |
+| `PATCH` re-validates `exec_allowed_commands` with merged view | same |
 | `PATCH` non-existent id returns 404 | same |
 | `POST /api/schedules` rejects `_internal.*` name with 403 | same |
 | `PATCH /api/schedules/{id}` rejects rename to `_internal.*` (forbidden anyway since name is immutable) | same |

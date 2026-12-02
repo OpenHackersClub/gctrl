@@ -299,15 +299,19 @@ pub struct SchedulerConfig {
     /// Operator opt-in for `target_kind: exec` schedules. With this `false`
     /// (the default), `POST /api/schedules` rejects exec rows with 400 and
     /// the runner refuses to spawn even if a row sneaks in via direct DB
-    /// access. The exec primitive lets a caller run arbitrary commands as
-    /// the daemon user — keep it off until allowlisted programs are set.
+    /// access. The exec primitive lets a caller run commands as the daemon
+    /// user — keep it off until allowlisted commands are set.
     #[serde(default)]
     pub exec_enabled: bool,
-    /// Allowlist of absolute binary paths permitted as `argv[0]` for exec
-    /// schedules. Empty = no exec schedules accepted, even when
-    /// `exec_enabled` is true. The create handler and runner both enforce.
+    /// Allowlist of argv prefixes for exec schedules. A schedule's `command`
+    /// runs only when it starts with every element of one entry, so an entry
+    /// names a program and, for an interpreter, the script it runs
+    /// (`["/abs/node", "/abs/brief.mjs"]`). Empty = no exec schedules
+    /// accepted, even when `exec_enabled` is true. Entries that fail
+    /// [`exec_entry_problem`] never match. The create handler, the PATCH
+    /// handler and the runner all enforce.
     #[serde(default)]
-    pub exec_allowed_programs: Vec<PathBuf>,
+    pub exec_allowed_commands: Vec<Vec<String>>,
     /// Retention window for `scheduler_runs` rows. The
     /// `_internal.scheduler_runs_gc` routine (lands in PR-2 of M1a)
     /// prunes rows older than this. Per-schedule overrides land alongside
@@ -382,10 +386,148 @@ impl Default for SchedulerConfig {
             max_per_tick: 16,
             default_timeout_secs: 60,
             exec_enabled: false,
-            exec_allowed_programs: Vec::new(),
+            exec_allowed_commands: Vec::new(),
             run_retention_days: default_run_retention_days(),
             run_warn_row_count: default_run_warn_row_count(),
             kernel_self: None,
+        }
+    }
+}
+
+/// Programs that run code passed on their own command line (`node -e`,
+/// `sh -c`, `python3 -c`, `osascript -e`, ...) or that start another program
+/// (`env`, `xargs`, `npx`). An allowlist entry for one of them MUST name the
+/// script it runs.
+const EXEC_INTERPRETERS: &[&str] = &[
+    "node",
+    "nodejs",
+    "deno",
+    "bun",
+    "bunx",
+    "npx",
+    "npm",
+    "pnpm",
+    "yarn",
+    "tsx",
+    "ts-node",
+    "python",
+    "python2",
+    "python3",
+    "pypy",
+    "pypy3",
+    "uv",
+    "uvx",
+    "ruby",
+    "perl",
+    "php",
+    "lua",
+    "osascript",
+    "bash",
+    "sh",
+    "zsh",
+    "dash",
+    "ksh",
+    "fish",
+    "csh",
+    "tcsh",
+    "pwsh",
+    "env",
+    "xargs",
+];
+
+/// True when `program`'s file name is an interpreter or a program launcher
+/// (see [`EXEC_INTERPRETERS`]); `python3.12` counts as `python3`.
+pub fn is_exec_interpreter(program: &str) -> bool {
+    let name = Path::new(program)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if EXEC_INTERPRETERS.contains(&name.as_str()) {
+        return true;
+    }
+    name.strip_prefix("python")
+        .is_some_and(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.'))
+}
+
+/// Why an `exec_allowed_commands` entry is unusable, or `None`.
+///
+/// An entry needs an absolute program path. An interpreter entry also needs
+/// the absolute path of the script it runs as its last element: a bare
+/// `node` entry would let any schedule run `node -e <code>`.
+pub fn exec_entry_problem(entry: &[String]) -> Option<String> {
+    let Some(program) = entry.first() else {
+        return Some("entry is empty".into());
+    };
+    if !program.starts_with('/') {
+        return Some(format!("program {program:?} is not an absolute path"));
+    }
+    if is_exec_interpreter(program) {
+        let names_script = entry.len() >= 2 && entry.last().is_some_and(|s| s.starts_with('/'));
+        if !names_script {
+            return Some(format!(
+                "{program:?} runs code from its arguments; list the script it runs after it, \
+                 for example `{program} /abs/path/to/script`"
+            ));
+        }
+    }
+    None
+}
+
+/// Parse the `GCTRL_SCHEDULER_EXEC_ALLOWED_PROGRAMS` value into argv
+/// prefixes.
+///
+/// Two forms:
+/// - colon-separated entries, each a whitespace-separated argv prefix:
+///   `/abs/node /abs/brief.mjs:/opt/homebrew/bin/uber`;
+/// - a JSON array of argv arrays, for paths that contain spaces or colons:
+///   `[["/abs/node", "/abs/My Scripts/brief.mjs"]]`.
+pub fn parse_exec_allowed_commands(raw: &str) -> Result<Vec<Vec<String>>, String> {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('[') {
+        return serde_json::from_str::<Vec<Vec<String>>>(trimmed)
+            .map_err(|e| format!("not a JSON array of argv arrays: {e}"));
+    }
+    Ok(trimmed
+        .split(':')
+        .map(|entry| {
+            entry
+                .split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
+        .filter(|argv| !argv.is_empty())
+        .collect())
+}
+
+impl SchedulerConfig {
+    /// Check an exec schedule's `command` against `exec_allowed_commands`.
+    ///
+    /// `argv[0]` MUST be absolute, and `argv` MUST start with every element
+    /// of one usable entry (see [`exec_entry_problem`]).
+    pub fn check_exec_command(&self, argv: &[String]) -> Result<(), String> {
+        let Some(program) = argv.first() else {
+            return Err("command is empty".into());
+        };
+        if !program.starts_with('/') {
+            return Err(format!(
+                "argv[0] must be an absolute path (got {program:?}) — relative paths are rejected to prevent $PATH-injection via cwd"
+            ));
+        }
+        let mut usable = self
+            .exec_allowed_commands
+            .iter()
+            .filter(|e| exec_entry_problem(e).is_none())
+            .peekable();
+        if usable.peek().is_none() {
+            return Err("scheduler.exec_allowed_commands is empty (no commands permitted)".into());
+        }
+        if usable.any(|entry| argv.starts_with(entry)) {
+            Ok(())
+        } else {
+            Err(format!(
+                "command {argv:?} does not start with any scheduler.exec_allowed_commands entry \
+                 (entries are argv prefixes: program, then the script it runs)"
+            ))
         }
     }
 }
@@ -490,6 +632,98 @@ mod tests {
         let parsed: SchedulerConfig = serde_json::from_str(legacy).unwrap();
         assert_eq!(parsed.run_retention_days, 90);
         assert_eq!(parsed.run_warn_row_count, 100_000);
+    }
+
+    fn argv(parts: &[&str]) -> Vec<String> {
+        parts.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn exec_allowlist_parses_colon_and_json_forms() {
+        let parsed =
+            parse_exec_allowed_commands("/n/node /s/brief.mjs:/opt/homebrew/bin/uber").unwrap();
+        assert_eq!(
+            parsed,
+            vec![
+                argv(&["/n/node", "/s/brief.mjs"]),
+                argv(&["/opt/homebrew/bin/uber"])
+            ]
+        );
+        let parsed =
+            parse_exec_allowed_commands(r#"[["/n/node", "/My Scripts/a:b.mjs"]]"#).unwrap();
+        assert_eq!(parsed, vec![argv(&["/n/node", "/My Scripts/a:b.mjs"])]);
+        assert!(parse_exec_allowed_commands("[not json").is_err());
+        assert!(parse_exec_allowed_commands("::").unwrap().is_empty());
+    }
+
+    #[test]
+    fn exec_allowlist_refuses_bare_interpreters() {
+        for bare in [
+            "/usr/bin/node",
+            "/bin/sh",
+            "/usr/bin/python3.12",
+            "/usr/bin/osascript",
+            "/usr/bin/env",
+        ] {
+            let problem = exec_entry_problem(&argv(&[bare])).expect(bare);
+            assert!(problem.contains("script"), "{problem}");
+        }
+        // An interpreter followed by a flag still runs caller code.
+        assert!(exec_entry_problem(&argv(&["/usr/bin/node", "-e"])).is_some());
+        assert!(exec_entry_problem(&argv(&["node", "/s/a.mjs"])).is_some());
+        assert!(exec_entry_problem(&[]).is_some());
+        assert_eq!(
+            exec_entry_problem(&argv(&["/usr/bin/node", "/s/a.mjs"])),
+            None
+        );
+        assert_eq!(exec_entry_problem(&argv(&["/opt/homebrew/bin/uber"])), None);
+        assert_eq!(
+            exec_entry_problem(&argv(&["/bin/uv", "run", "/s/a.py"])),
+            None
+        );
+    }
+
+    #[test]
+    fn exec_command_matches_whole_argv_prefix() {
+        let cfg = SchedulerConfig {
+            exec_enabled: true,
+            exec_allowed_commands: vec![
+                argv(&["/usr/bin/node", "/s/brief.mjs"]),
+                argv(&["/usr/bin/node"]),
+                argv(&["/opt/homebrew/bin/uber"]),
+            ],
+            ..SchedulerConfig::default()
+        };
+        assert!(cfg
+            .check_exec_command(&argv(&["/usr/bin/node", "/s/brief.mjs"]))
+            .is_ok());
+        assert!(cfg
+            .check_exec_command(&argv(&["/usr/bin/node", "/s/brief.mjs", "--day", "1"]))
+            .is_ok());
+        assert!(cfg
+            .check_exec_command(&argv(&["/opt/homebrew/bin/uber", "run-daily"]))
+            .is_ok());
+        // The bare `node` entry never matches, so inline code is refused.
+        assert!(cfg
+            .check_exec_command(&argv(&["/usr/bin/node", "-e", "1"]))
+            .is_err());
+        assert!(cfg
+            .check_exec_command(&argv(&["/usr/bin/node", "/s/other.mjs"]))
+            .is_err());
+        assert!(cfg.check_exec_command(&argv(&["/usr/bin/node"])).is_err());
+        assert!(cfg
+            .check_exec_command(&argv(&["node", "/s/brief.mjs"]))
+            .is_err());
+        assert!(cfg.check_exec_command(&[]).is_err());
+
+        let only_bare = SchedulerConfig {
+            exec_allowed_commands: vec![argv(&["/usr/bin/node"])],
+            ..SchedulerConfig::default()
+        };
+        let err = only_bare
+            .check_exec_command(&argv(&["/usr/bin/node", "-e", "1"]))
+            .unwrap_err();
+        assert!(err.contains("empty"), "{err}");
     }
 
     #[test]

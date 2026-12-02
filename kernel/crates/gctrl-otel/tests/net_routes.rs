@@ -358,3 +358,46 @@ async fn net_fetch_browser_returns_503_without_cf_creds() {
     assert_eq!(status, 503);
     assert!(body.contains("cloudflare-browser"), "body was: {body}");
 }
+
+#[tokio::test]
+async fn net_fetch_refuses_non_http_and_private_targets() {
+    let app = router_with(NetConfig::default());
+    for (url, render) in [
+        (
+            "file:///etc/passwd",
+            serde_json::json!({ "kind": "static" }),
+        ),
+        (
+            "file:///etc/passwd",
+            serde_json::json!({ "kind": "kernel" }),
+        ),
+        (
+            "http://127.0.0.1:4318/api/schedules",
+            serde_json::json!({ "kind": "static" }),
+        ),
+        (
+            "http://[::1]:4318/health",
+            serde_json::json!({ "kind": "static" }),
+        ),
+        (
+            "http://169.254.169.254/latest/meta-data/",
+            serde_json::json!({ "kind": "static" }),
+        ),
+        (
+            "http://192.168.1.1/",
+            serde_json::json!({ "kind": "static" }),
+        ),
+        (
+            "http://localhost:4318/health",
+            serde_json::json!({ "kind": "kernel", "kernel_base_url": "http://10.0.0.5:4318" }),
+        ),
+    ] {
+        let (status, body) = post_json(
+            &app,
+            "/api/net/fetch",
+            serde_json::json!({ "url": url, "render": render }),
+        )
+        .await;
+        assert_eq!(status, 403, "{url} {render} returned {status}: {body}");
+    }
+}

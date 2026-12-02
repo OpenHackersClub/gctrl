@@ -121,7 +121,7 @@ pub fn create_router_full(
 
 /// Same as `create_router_full` but lets the caller pass an explicit
 /// `SchedulerConfig`. The scheduler HTTP routes need it to enforce
-/// `exec_enabled` and `exec_allowed_programs` gates at create-time.
+/// `exec_enabled` and `exec_allowed_commands` gates at create-time.
 pub fn create_router_full_with_scheduler(
     store: Arc<DuckDbStore>,
     sqlite: Arc<SqliteStore>,
@@ -2413,6 +2413,8 @@ async fn board_acceptance_report(
 
 #[derive(Deserialize)]
 struct BoardImportBody {
+    /// Absolute directory inside the board directory or a registered vault
+    /// mount.
     path: String,
 }
 
@@ -2420,7 +2422,11 @@ async fn board_import_markdown(
     State(state): State<Arc<AppState>>,
     Json(body): Json<BoardImportBody>,
 ) -> impl IntoResponse {
-    let dir = std::path::Path::new(&body.path);
+    let dir = match confine_to_vault_dirs(&state, &body.path) {
+        Ok(d) => d,
+        Err(e) => return e.into_response(),
+    };
+    let dir = dir.as_path();
     if !dir.is_dir() {
         return (
             StatusCode::BAD_REQUEST,
@@ -2457,8 +2463,25 @@ async fn board_import_markdown(
     (StatusCode::OK, Json(result)).into_response()
 }
 
+/// Resolve `dir` for board import and export or RSS ingest. It must sit
+/// inside the board directory or a registered vault mount (see
+/// `vault_guard::confine_dir`); otherwise the caller gets 403.
+fn confine_to_vault_dirs(
+    state: &AppState,
+    dir: &str,
+) -> Result<std::path::PathBuf, (StatusCode, String)> {
+    let mounts = state
+        .sqlite
+        .list_vault_mounts()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let roots = crate::vault_guard::configured_roots(state.vault_root.as_deref(), &mounts);
+    crate::vault_guard::confine_dir(dir, &roots).map_err(|e| (StatusCode::FORBIDDEN, e))
+}
+
 #[derive(Deserialize)]
 struct BoardExportBody {
+    /// Absolute directory inside the board directory or a registered vault
+    /// mount; created when missing.
     path: String,
     #[serde(default)]
     project_id: Option<String>,
@@ -2483,8 +2506,11 @@ async fn board_export_markdown(
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     };
 
-    let dir = std::path::Path::new(&body.path);
-    match gctrl_storage::export_markdown_dir(dir, &issues, &projects) {
+    let dir = match confine_to_vault_dirs(&state, &body.path) {
+        Ok(d) => d,
+        Err(e) => return e.into_response(),
+    };
+    match gctrl_storage::export_markdown_dir(&dir, &issues, &projects) {
         Ok(written) => {
             let result = serde_json::json!({
                 "exported": written.len(),
@@ -2547,7 +2573,8 @@ fn augmented_path() -> std::ffi::OsString {
 
 /// Build a `Command` for a CLI driver binary, resolving it against the
 /// augmented `PATH` (see [`augmented_path`]) instead of relying on the
-/// inherited `PATH`.
+/// inherited `PATH`. The child's environment is cleared and refilled with
+/// the variables the tool reads (see `cli_exec::scrub_env`).
 ///
 /// The binary is resolved to an absolute path so the spawn succeeds regardless
 /// of how the kernel was launched; the augmented `PATH` is also set on the
@@ -2561,7 +2588,7 @@ fn cli_command(name: &str) -> tokio::process::Command {
         .map(std::path::PathBuf::into_os_string)
         .unwrap_or_else(|_| name.into());
     let mut cmd = tokio::process::Command::new(resolved);
-    cmd.env("PATH", path);
+    crate::cli_exec::scrub_env(&mut cmd, name, &path);
     cmd
 }
 
@@ -3186,26 +3213,54 @@ fn normalize_gh_run(mut v: serde_json::Value) -> serde_json::Value {
 struct CliExecBody {
     #[serde(default)]
     args: Vec<String>,
-    /// Optional working directory — must be an absolute path on the kernel host.
+    /// Optional working directory — an existing absolute directory on the
+    /// kernel host, outside credential locations.
     #[serde(default)]
     cwd: Option<String>,
 }
 
+/// Upper bound on one passthrough run. `wrangler deploy` and `gh run watch`
+/// finish well inside it; a command that never exits is killed.
+const CLI_EXEC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
 /// Run `<bin> <args...>` and return a structured envelope.
 ///
-/// The envelope always carries `exitCode` so the shell can mirror it without
-/// conflating subprocess exit status with HTTP status. HTTP 200 on spawn
-/// success (even for nonzero exit), 502 only when the binary cannot be
-/// launched at all.
-async fn cli_exec(bin: &str, body: CliExecBody) -> axum::response::Response {
+/// `tool`'s limits apply first (see `cli_exec::check_request`): a refused
+/// request returns 403 and starts nothing. The envelope always carries
+/// `exitCode` so the shell can mirror it without conflating subprocess exit
+/// status with HTTP status. HTTP 200 on spawn success (even for nonzero
+/// exit), 502 only when the binary cannot be launched at all, 504 when the
+/// run exceeds [`CLI_EXEC_TIMEOUT`].
+async fn cli_exec(
+    tool: crate::cli_exec::CliTool,
+    bin: &str,
+    body: CliExecBody,
+) -> axum::response::Response {
+    let cwd = match crate::cli_exec::check_request(tool, &body.args, body.cwd.as_deref()) {
+        Ok(cwd) => cwd,
+        Err(reason) => return (StatusCode::FORBIDDEN, reason).into_response(),
+    };
     let start = std::time::Instant::now();
     let mut cmd = cli_command(bin);
-    cmd.args(&body.args);
-    if let Some(cwd) = body.cwd.as_ref() {
+    cmd.args(&body.args).kill_on_drop(true);
+    if let Some(cwd) = cwd {
         cmd.current_dir(cwd);
     }
 
-    match cmd.output().await {
+    let output = match tokio::time::timeout(CLI_EXEC_TIMEOUT, cmd.output()).await {
+        Ok(r) => r,
+        Err(_) => {
+            return (
+                StatusCode::GATEWAY_TIMEOUT,
+                format!(
+                    "{bin} did not finish within {}s",
+                    CLI_EXEC_TIMEOUT.as_secs()
+                ),
+            )
+                .into_response()
+        }
+    };
+    match output {
         Ok(out) => {
             let envelope = serde_json::json!({
                 "stdout": String::from_utf8_lossy(&out.stdout),
@@ -3224,11 +3279,13 @@ async fn cli_exec(bin: &str, body: CliExecBody) -> axum::response::Response {
 }
 
 async fn wrangler_exec_passthrough(Json(body): Json<CliExecBody>) -> impl IntoResponse {
-    cli_exec("wrangler", body).await
+    let tool = crate::cli_exec::CliTool::Wrangler;
+    cli_exec(tool, tool.bin(), body).await
 }
 
 async fn gh_exec_passthrough(Json(body): Json<CliExecBody>) -> impl IntoResponse {
-    cli_exec("gh", body).await
+    let tool = crate::cli_exec::CliTool::Gh;
+    cli_exec(tool, tool.bin(), body).await
 }
 
 // --- Wrangler Driver Handlers (LKM — delegates to native `wrangler` CLI) ---
@@ -4197,9 +4254,13 @@ fn require_registered_project_key(
     state: &Arc<AppState>,
     project_key: &str,
 ) -> Result<(), (StatusCode, String)> {
-    let mounts = state.sqlite.list_vault_mounts().map_err(|e| {
-        (StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
-    })?;
+    // The key names a directory under the vault root; a mount registered
+    // before names were validated could still hold `..`.
+    crate::vault_guard::check_mount_name(project_key).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    let mounts = state
+        .sqlite
+        .list_vault_mounts()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     if mounts.iter().any(|m| m.name == project_key) {
         Ok(())
     } else {
@@ -4271,6 +4332,7 @@ async fn vault_sync_status(
 fn net_error_status(e: &gctrl_net::NetError) -> StatusCode {
     match e {
         gctrl_net::NetError::MissingApiKey { .. } => StatusCode::SERVICE_UNAVAILABLE,
+        gctrl_net::NetError::Blocked { .. } => StatusCode::FORBIDDEN,
         gctrl_net::NetError::BackendError { status, .. } if *status >= 400 && *status < 500 => {
             StatusCode::from_u16(*status).unwrap_or(StatusCode::BAD_GATEWAY)
         }
@@ -4474,6 +4536,26 @@ struct DiscordSendBody {
     content: String,
 }
 
+/// Largest response body read from Telegram or Discord.
+const MESSAGING_BODY_CAP_BYTES: usize = 1024 * 1024;
+
+/// Largest response body read from an LLM upstream.
+const LLM_BODY_CAP_BYTES: usize = 32 * 1024 * 1024;
+
+/// Read an upstream body up to `cap` bytes. Past the cap, or on a read
+/// error, the text says so instead of carrying the body.
+async fn capped_text(resp: reqwest::Response, cap: usize) -> String {
+    gctrl_net::guard::read_text_capped(resp, cap)
+        .await
+        .unwrap_or_else(|e| format!("upstream body not read: {e}"))
+}
+
+/// Error text for a failed upstream request. The Telegram bot token and the
+/// Discord webhook token are part of the request URL, so the URL is dropped.
+fn upstream_error_text(provider: &str, e: reqwest::Error) -> String {
+    format!("{provider} request failed: {}", e.without_url())
+}
+
 fn messaging_upstream_status(status: reqwest::StatusCode) -> StatusCode {
     match status.as_u16() {
         429 => StatusCode::TOO_MANY_REQUESTS,
@@ -4503,7 +4585,7 @@ async fn telegram_send(
     match state.http_client.post(&url).json(&payload).send().await {
         Ok(resp) => {
             let status = resp.status();
-            let text = resp.text().await.unwrap_or_default();
+            let text = capped_text(resp, MESSAGING_BODY_CAP_BYTES).await;
             if status.is_success() {
                 let parsed: serde_json::Value =
                     serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
@@ -4520,11 +4602,7 @@ async fn telegram_send(
                 (messaging_upstream_status(status), text).into_response()
             }
         }
-        Err(e) => (
-            StatusCode::BAD_GATEWAY,
-            format!("telegram request failed: {e}"),
-        )
-            .into_response(),
+        Err(e) => (StatusCode::BAD_GATEWAY, upstream_error_text("telegram", e)).into_response(),
     }
 }
 
@@ -4554,15 +4632,11 @@ async fn discord_send(
             if status.is_success() {
                 Json(serde_json::json!({ "ok": true })).into_response()
             } else {
-                let text = resp.text().await.unwrap_or_default();
+                let text = capped_text(resp, MESSAGING_BODY_CAP_BYTES).await;
                 (messaging_upstream_status(status), text).into_response()
             }
         }
-        Err(e) => (
-            StatusCode::BAD_GATEWAY,
-            format!("discord request failed: {e}"),
-        )
-            .into_response(),
+        Err(e) => (StatusCode::BAD_GATEWAY, upstream_error_text("discord", e)).into_response(),
     }
 }
 
@@ -4651,7 +4725,7 @@ async fn llm_messages(
                     .map(|s| ((*name).to_string(), s.to_string()))
             })
             .collect();
-            let text = resp.text().await.unwrap_or_default();
+            let text = capped_text(resp, LLM_BODY_CAP_BYTES).await;
             if status.is_success() {
                 match serde_json::from_str::<serde_json::Value>(&text) {
                     Ok(v) => Json(v).into_response(),
@@ -4672,7 +4746,7 @@ async fn llm_messages(
         }
         Err(e) => (
             StatusCode::BAD_GATEWAY,
-            format!("ai gateway request failed: {e}"),
+            format!("ai gateway request failed: {}", e.without_url()),
         )
             .into_response(),
     }
@@ -4731,7 +4805,7 @@ async fn llm_completions(
         return match req.json(&body).send().await {
             Ok(resp) => {
                 let status = resp.status();
-                let text = resp.text().await.unwrap_or_default();
+                let text = capped_text(resp, LLM_BODY_CAP_BYTES).await;
                 if status.is_success() {
                     gctrl_proxy::capture_oai_exchange(
                         &state.llm_capture,
@@ -4754,7 +4828,7 @@ async fn llm_completions(
             }
             Err(e) => (
                 StatusCode::BAD_GATEWAY,
-                format!("local llm request failed: {e}"),
+                format!("local llm request failed: {}", e.without_url()),
             )
                 .into_response(),
         };
@@ -4791,7 +4865,7 @@ async fn llm_completions(
     match req.json(&body).send().await {
         Ok(resp) => {
             let status = resp.status();
-            let text = resp.text().await.unwrap_or_default();
+            let text = capped_text(resp, LLM_BODY_CAP_BYTES).await;
             if status.is_success() {
                 gctrl_proxy::capture_oai_exchange(
                     &state.llm_capture,
@@ -4814,7 +4888,7 @@ async fn llm_completions(
         }
         Err(e) => (
             StatusCode::BAD_GATEWAY,
-            format!("ai gateway request failed: {e}"),
+            format!("ai gateway request failed: {}", e.without_url()),
         )
             .into_response(),
     }
@@ -4836,17 +4910,38 @@ fn llm_capture_header(headers: &HeaderMap, name: &str) -> Option<String> {
 #[derive(Deserialize)]
 struct RssPollBody {
     feed_url: String,
-    /// Absolute path to a vault root. Entries land under
+    /// Absolute path inside the board directory or a registered vault
+    /// mount. Entries land under
     /// `<vault_dir>/input/raw/<YYYY-MM-DD>--<slug>--<guid_hash8>.md`.
     vault_dir: String,
 }
+
+/// Largest feed body `/api/rss/poll` reads.
+const RSS_BODY_CAP_BYTES: usize = 10 * 1024 * 1024;
 
 async fn rss_poll(
     State(state): State<Arc<AppState>>,
     Json(body): Json<RssPollBody>,
 ) -> impl IntoResponse {
-    let bytes = match state.http_client.get(&body.feed_url).send().await {
-        Ok(r) => match r.bytes().await {
+    let vault = match confine_to_vault_dirs(&state, &body.vault_dir) {
+        Ok(d) => d,
+        Err(e) => return e.into_response(),
+    };
+    // Feeds are fetched like `/api/net/fetch`: http(s) to public addresses
+    // only, on the first request and every redirect, with a body cap.
+    let feed_url = match url::Url::parse(&body.feed_url) {
+        Ok(u) => u,
+        Err(e) => return (StatusCode::BAD_REQUEST, format!("feed_url: {e}")).into_response(),
+    };
+    if let Err(e) = gctrl_net::guard::check_url(&feed_url) {
+        return (StatusCode::FORBIDDEN, e.to_string()).into_response();
+    }
+    let client = match gctrl_net::guard::shared_public_client() {
+        Ok(c) => c,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    };
+    let bytes = match client.get(feed_url).send().await {
+        Ok(r) => match gctrl_net::guard::read_body_capped(r, RSS_BODY_CAP_BYTES).await {
             Ok(b) => b,
             Err(e) => {
                 return (
@@ -4859,7 +4954,7 @@ async fn rss_poll(
         Err(e) => {
             return (
                 StatusCode::BAD_GATEWAY,
-                format!("fetch feed: {e}"),
+                format!("fetch feed: {}", e.without_url()),
             )
                 .into_response()
         }
@@ -4872,7 +4967,6 @@ async fn rss_poll(
         }
     };
 
-    let vault = std::path::PathBuf::from(&body.vault_dir);
     let mut written: Vec<String> = Vec::new();
     let mut skipped: Vec<String> = Vec::new();
     let mut failed: Vec<serde_json::Value> = Vec::new();
@@ -4934,6 +5028,11 @@ async fn vault_mounts_create(
     State(state): State<Arc<AppState>>,
     Json(body): Json<VaultMountCreateBody>,
 ) -> impl IntoResponse {
+    if let Err(e) = crate::vault_guard::check_mount_name(&body.name)
+        .and_then(|()| crate::vault_guard::check_root(&body.root_path).map(|_| ()))
+    {
+        return (StatusCode::BAD_REQUEST, e).into_response();
+    }
     let kind = body
         .kind
         .as_deref()
@@ -4981,7 +5080,8 @@ async fn vault_mounts_delete(
 struct VaultPageQuery {
     /// Mount name (looked up via `gctrl_vault_mounts.name`).
     mount: String,
-    /// Path relative to the mount's `root_path`. Must not escape the root.
+    /// `.md` path relative to the mount's `root_path`. No `..`, no hidden
+    /// components, and it must not resolve outside the root.
     path: String,
 }
 
@@ -5001,7 +5101,11 @@ async fn vault_page_get(
         Ok(None) => return (StatusCode::NOT_FOUND, format!("mount {} not found", q.mount)).into_response(),
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     };
-    let abs = match resolve_within(&mount.root_path, &q.path) {
+    let abs = match crate::vault_guard::resolve_page(
+        &mount.root_path,
+        &q.path,
+        crate::vault_guard::Access::Read,
+    ) {
         Ok(p) => p,
         Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
     };
@@ -5030,7 +5134,11 @@ async fn vault_page_put(
         Ok(None) => return (StatusCode::NOT_FOUND, format!("mount {} not found", body.mount)).into_response(),
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     };
-    let abs = match resolve_within(&mount.root_path, &body.path) {
+    let abs = match crate::vault_guard::resolve_page(
+        &mount.root_path,
+        &body.path,
+        crate::vault_guard::Access::Write,
+    ) {
         Ok(p) => p,
         Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
     };
@@ -5044,27 +5152,6 @@ async fn vault_page_put(
         .into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
-}
-
-/// Refuse paths that escape `root` via `..` or absolute components. The
-/// kernel exposes vault writes to apps; without this, an app could write
-/// anywhere on disk via `path: "../../../etc/passwd"`.
-fn resolve_within(root: &str, rel: &str) -> Result<std::path::PathBuf, String> {
-    use std::path::{Component, PathBuf};
-    let rel_path = PathBuf::from(rel);
-    if rel_path.is_absolute() {
-        return Err("path must be relative to mount root".into());
-    }
-    for c in rel_path.components() {
-        match c {
-            Component::ParentDir => return Err("path must not contain ..".into()),
-            Component::RootDir | Component::Prefix(_) => {
-                return Err("path must be relative to mount root".into())
-            }
-            _ => {}
-        }
-    }
-    Ok(PathBuf::from(root).join(rel_path))
 }
 
 // =============================================================================
@@ -6426,7 +6513,7 @@ Getting User settings...
             args: vec!["hello from cli_exec".to_string()],
             cwd: None,
         };
-        let resp = cli_exec("echo", body).await;
+        let resp = cli_exec(crate::cli_exec::CliTool::Gh, "echo", body).await;
         assert_eq!(resp.status(), StatusCode::OK);
         let bytes = resp.into_body().collect().await.unwrap().to_bytes();
         let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -6445,7 +6532,7 @@ Getting User settings...
             args: vec![],
             cwd: None,
         };
-        let resp = cli_exec("false", body).await;
+        let resp = cli_exec(crate::cli_exec::CliTool::Gh, "false", body).await;
         assert_eq!(resp.status(), StatusCode::OK);
         let bytes = resp.into_body().collect().await.unwrap().to_bytes();
         let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -6458,7 +6545,12 @@ Getting User settings...
             args: vec![],
             cwd: None,
         };
-        let resp = cli_exec("gctrl-definitely-not-a-binary-xyz", body).await;
+        let resp = cli_exec(
+            crate::cli_exec::CliTool::Gh,
+            "gctrl-definitely-not-a-binary-xyz",
+            body,
+        )
+        .await;
         assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
     }
 
@@ -6499,6 +6591,70 @@ Getting User settings...
             "unexpected status {}",
             resp.status()
         );
+    }
+
+    #[tokio::test]
+    async fn test_upstream_error_text_omits_url_secrets() {
+        // Port 1 on loopback refuses the connection, so `send` fails with an
+        // error that would otherwise carry the URL.
+        let err = reqwest::Client::new()
+            .post("http://127.0.0.1:1/botSECRET-TOKEN-123/sendMessage")
+            .send()
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("SECRET-TOKEN-123"));
+        let text = upstream_error_text("telegram", err);
+        assert!(!text.contains("SECRET-TOKEN-123"), "{text}");
+    }
+
+    async fn post_exec_status(uri: &str, body: serde_json::Value) -> StatusCode {
+        let req = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        test_app().oneshot(req).await.unwrap().status()
+    }
+
+    #[tokio::test]
+    async fn test_exec_routes_refuse_credential_commands() {
+        for (uri, args) in [
+            ("/api/github/exec", serde_json::json!(["auth", "token"])),
+            (
+                "/api/github/exec",
+                serde_json::json!(["alias", "set", "--shell", "x", "id"]),
+            ),
+            (
+                "/api/github/exec",
+                serde_json::json!(["extension", "install", "o/gh-x"]),
+            ),
+            (
+                "/api/github/exec",
+                serde_json::json!(["config", "set", "pager", "x"]),
+            ),
+            ("/api/wrangler/exec", serde_json::json!(["auth", "token"])),
+            ("/api/wrangler/exec", serde_json::json!(["dev"])),
+        ] {
+            let status = post_exec_status(uri, serde_json::json!({ "args": args })).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{uri} {args}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_exec_routes_refuse_missing_cwd() {
+        let status = post_exec_status(
+            "/api/github/exec",
+            serde_json::json!({ "args": ["--version"], "cwd": "/definitely/not/a/dir" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let status = post_exec_status(
+            "/api/github/exec",
+            serde_json::json!({ "args": ["--version"], "cwd": "relative/dir" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
     }
 
     // --- Contributions inference (M5, gctrl-analytics §4) ---

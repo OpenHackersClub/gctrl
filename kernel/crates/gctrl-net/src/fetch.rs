@@ -19,6 +19,12 @@ pub struct FetchOptions {
     pub cf_account_id: Option<String>,
     /// CF API token — required when `render` is `Browser`.
     pub cf_api_token: Option<String>,
+    /// Kernel address for `render: kernel`. `None` uses
+    /// `http://127.0.0.1:4318`. Set by the server, never by a request.
+    pub kernel_base_url: Option<String>,
+    /// Allow loopback and LAN targets. Only the operator's own CLI sets this;
+    /// HTTP routes keep the default `false` (see [`crate::guard`]).
+    pub allow_private_hosts: bool,
 }
 
 impl Default for FetchOptions {
@@ -30,6 +36,8 @@ impl Default for FetchOptions {
             render: RenderMode::Static,
             cf_account_id: None,
             cf_api_token: None,
+            kernel_base_url: None,
+            allow_private_hosts: false,
         }
     }
 }
@@ -37,6 +45,9 @@ impl Default for FetchOptions {
 /// Fetch a single URL and convert to agent-optimized markdown.
 pub async fn fetch_page(url_str: &str, opts: &FetchOptions) -> Result<PageContent, NetError> {
     let url = Url::parse(url_str)?;
+    if !opts.allow_private_hosts {
+        crate::guard::check_url(&url)?;
+    }
     let rendered = build_backend(opts)?.render(url.as_str()).await?;
 
     let (title, markdown) = html_to_markdown(&rendered.html, url.as_str(), opts.readability);
@@ -61,6 +72,9 @@ pub async fn fetch_page(url_str: &str, opts: &FetchOptions) -> Result<PageConten
 
 fn build_backend(opts: &FetchOptions) -> Result<Box<dyn RenderBackend>, NetError> {
     match &opts.render {
+        RenderMode::Static if opts.allow_private_hosts => {
+            Ok(Box::new(StaticBackend::unrestricted(&opts.user_agent)?))
+        }
         RenderMode::Static => Ok(Box::new(StaticBackend::new(&opts.user_agent)?)),
         RenderMode::Browser { wait_for } => {
             let account_id = opts
@@ -73,8 +87,9 @@ fn build_backend(opts: &FetchOptions) -> Result<Box<dyn RenderBackend>, NetError
                 .ok_or(NetError::MissingApiKey { provider: "cloudflare-browser" })?;
             Ok(Box::new(CfBrowserBackend::new(account_id, api_token, wait_for.clone())?))
         }
-        RenderMode::Kernel { wait_for, kernel_base_url } => {
-            let base = kernel_base_url
+        RenderMode::Kernel { wait_for } => {
+            let base = opts
+                .kernel_base_url
                 .clone()
                 .unwrap_or_else(|| "http://127.0.0.1:4318".to_string());
             Ok(Box::new(KernelBrowserBackend::new(base, wait_for.clone())?))
@@ -184,6 +199,29 @@ mod tests {
         assert!(opts.readability);
         assert_eq!(opts.min_words, 50);
         assert!(matches!(opts.render, RenderMode::Static));
+    }
+
+    #[tokio::test]
+    async fn fetch_page_refuses_non_http_and_private_targets() {
+        let opts = FetchOptions::default();
+        for url in [
+            "file:///etc/passwd",
+            "http://127.0.0.1:4318/health",
+            "http://[::1]/",
+        ] {
+            assert!(
+                matches!(fetch_page(url, &opts).await, Err(NetError::Blocked { .. })),
+                "{url} should be refused"
+            );
+        }
+        let kernel = FetchOptions {
+            render: RenderMode::Kernel { wait_for: None },
+            ..Default::default()
+        };
+        assert!(matches!(
+            fetch_page("file:///etc/passwd", &kernel).await,
+            Err(NetError::Blocked { .. })
+        ));
     }
 
     #[test]

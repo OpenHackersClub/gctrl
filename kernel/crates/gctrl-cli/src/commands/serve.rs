@@ -15,7 +15,15 @@ use super::watch;
 /// Read scheduler config from env. Operators opt into exec target by setting:
 ///
 ///   GCTRL_SCHEDULER_EXEC_ENABLED=1
-///   GCTRL_SCHEDULER_EXEC_ALLOWED_PROGRAMS=/abs/path/to/node:/abs/path/to/uv
+///   GCTRL_SCHEDULER_EXEC_ALLOWED_PROGRAMS=/abs/node /abs/jobs/brief.mjs:/opt/homebrew/bin/uber
+///
+/// Each colon-separated entry is an argv prefix: the program, then for an
+/// interpreter the script it runs. An exec schedule's `command` runs only
+/// when it starts with every element of one entry. A JSON array of argv
+/// arrays (`[["/abs/node", "/abs/My Jobs/brief.mjs"]]`) covers paths with
+/// spaces or colons. An entry that names an interpreter (node, python3, sh,
+/// osascript, ...) without a script is dropped at startup with an error log,
+/// because it would admit `node -e <code>`.
 ///
 /// Both default to off-and-empty. Config-file parsing is a separate work item.
 fn scheduler_config_from_env() -> SchedulerConfig {
@@ -24,13 +32,38 @@ fn scheduler_config_from_env() -> SchedulerConfig {
         cfg.exec_enabled = matches!(v.as_str(), "1" | "true" | "yes" | "on");
     }
     if let Ok(v) = std::env::var("GCTRL_SCHEDULER_EXEC_ALLOWED_PROGRAMS") {
-        cfg.exec_allowed_programs = v
-            .split(':')
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-            .collect();
+        cfg.exec_allowed_commands = usable_exec_entries(&v);
     }
     cfg
+}
+
+/// Parse `GCTRL_SCHEDULER_EXEC_ALLOWED_PROGRAMS` and keep the usable entries,
+/// logging every entry it drops and how to fix it.
+fn usable_exec_entries(raw: &str) -> Vec<Vec<String>> {
+    let entries = match gctrl_core::parse_exec_allowed_commands(raw) {
+        Ok(e) => e,
+        Err(e) => {
+            tracing::error!(
+                "GCTRL_SCHEDULER_EXEC_ALLOWED_PROGRAMS ignored: {e}; no exec schedules will run"
+            );
+            return Vec::new();
+        }
+    };
+    entries
+        .into_iter()
+        .filter(|entry| match gctrl_core::exec_entry_problem(entry) {
+            None => true,
+            Some(problem) => {
+                tracing::error!(
+                    entry = ?entry,
+                    "GCTRL_SCHEDULER_EXEC_ALLOWED_PROGRAMS entry refused: {problem}. \
+                     Each entry is an argv prefix; replace a bare interpreter with \
+                     `<interpreter> <absolute script path>`"
+                );
+                false
+            }
+        })
+        .collect()
 }
 
 /// Options for the gctrl-proxy LLM relay. `None` disables the relay.
@@ -130,14 +163,14 @@ pub async fn run(
         token: api_token.as_str().to_string(),
     });
     if scheduler_config.exec_enabled {
-        if scheduler_config.exec_allowed_programs.is_empty() {
+        if scheduler_config.exec_allowed_commands.is_empty() {
             tracing::warn!(
-                "scheduler.exec_enabled=true but exec_allowed_programs is empty — exec rows will be refused at fire-time"
+                "scheduler.exec_enabled=true but exec_allowed_commands is empty — exec rows will be refused at fire-time"
             );
         } else {
             tracing::info!(
-                "scheduler exec target enabled with {} allowed program(s)",
-                scheduler_config.exec_allowed_programs.len()
+                "scheduler exec target enabled with {} allowed command(s)",
+                scheduler_config.exec_allowed_commands.len()
             );
         }
     }
@@ -308,6 +341,24 @@ fn bootstrap_default_vault_mount(sqlite: &SqliteStore, root: &std::path::Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exec_allowlist_drops_bare_interpreters_and_keeps_scripts() {
+        let entries = usable_exec_entries(
+            "/usr/local/bin/node:/usr/local/bin/node /opt/jobs/brief.mjs:/opt/homebrew/bin/uber",
+        );
+        assert_eq!(
+            entries,
+            vec![
+                vec![
+                    "/usr/local/bin/node".to_string(),
+                    "/opt/jobs/brief.mjs".to_string()
+                ],
+                vec!["/opt/homebrew/bin/uber".to_string()],
+            ]
+        );
+        assert!(usable_exec_entries("[broken").is_empty());
+    }
 
     #[test]
     fn bootstrap_creates_default_mount_when_table_empty() {

@@ -2,7 +2,7 @@
 //!
 //! Mounted into the main kernel router via `.merge(http::router(sqlite, cfg))`.
 //! State carries the `SqliteStore` plus the `SchedulerConfig` (so the create
-//! handler can enforce `exec_enabled` + `exec_allowed_programs` and `run_now`
+//! handler can enforce `exec_enabled` + `exec_allowed_commands` and `run_now`
 //! can dispatch to the same exec path as the runner fiber).
 
 use std::sync::Arc;
@@ -239,27 +239,7 @@ fn build_schedule(
                 .command
                 .filter(|c| !c.is_empty())
                 .ok_or_else(|| "command is required for target_kind=exec".to_string())?;
-            let bin = &cmd[0];
-            if !bin.starts_with('/') {
-                return Err(format!(
-                    "argv[0] must be an absolute path (got {bin:?}) — relative paths are rejected to prevent $PATH-injection via cwd"
-                ));
-            }
-            if cfg.exec_allowed_programs.is_empty() {
-                return Err(
-                    "scheduler.exec_allowed_programs is empty (no programs permitted)".into(),
-                );
-            }
-            let bin_path = std::path::Path::new(bin);
-            if !cfg
-                .exec_allowed_programs
-                .iter()
-                .any(|p| p.as_path() == bin_path)
-            {
-                return Err(format!(
-                    "argv[0]={bin:?} not in scheduler.exec_allowed_programs"
-                ));
-            }
+            cfg.check_exec_command(&cmd)?;
             let cwd = body
                 .cwd
                 .filter(|s| !s.is_empty())
@@ -808,27 +788,7 @@ fn validate_merged_view(s: &Schedule, cfg: &SchedulerConfig) -> std::result::Res
                 .as_ref()
                 .filter(|c| !c.is_empty())
                 .ok_or_else(|| "command is required for target_kind=exec".to_string())?;
-            let bin = &cmd[0];
-            if !bin.starts_with('/') {
-                return Err(format!(
-                    "argv[0] must be an absolute path (got {bin:?}) — relative paths are rejected to prevent $PATH-injection via cwd"
-                ));
-            }
-            if cfg.exec_allowed_programs.is_empty() {
-                return Err(
-                    "scheduler.exec_allowed_programs is empty (no programs permitted)".into(),
-                );
-            }
-            let bin_path = std::path::Path::new(bin);
-            if !cfg
-                .exec_allowed_programs
-                .iter()
-                .any(|p| p.as_path() == bin_path)
-            {
-                return Err(format!(
-                    "argv[0]={bin:?} not in scheduler.exec_allowed_programs"
-                ));
-            }
+            cfg.check_exec_command(cmd)?;
             let cwd = s
                 .cwd
                 .as_deref()

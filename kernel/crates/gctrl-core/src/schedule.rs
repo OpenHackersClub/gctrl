@@ -5,7 +5,7 @@
 //!   * `"exec"` — spawn `command` (argv) under `cwd`, passing through env vars
 //!     listed in `env_keys` from the daemon's own environment.
 //!
-//! `exec` is operator-gated by `SchedulerConfig::{exec_enabled, exec_allowed_programs}`.
+//! `exec` is operator-gated by `SchedulerConfig::{exec_enabled, exec_allowed_commands}`.
 //! The runner branches on `target_kind`; per-kind fields are ignored otherwise.
 
 use serde::{Deserialize, Serialize};

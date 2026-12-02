@@ -9,9 +9,17 @@ import * as fs from "node:fs"
 import * as path from "node:path"
 import * as os from "node:os"
 import { test, expect, selectProject } from "./fixtures/test"
+import type { KernelTestClient } from "./fixtures/kernel"
 
-function tmpDir(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), "gctrl-board-md-"))
+/**
+ * A fresh temp directory registered as a vault mount. The kernel imports and
+ * exports board markdown only inside the board directory or a registered
+ * vault mount.
+ */
+async function vaultDir(kernel: KernelTestClient): Promise<string> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gctrl-board-md-"))
+  await kernel.mountVault(path.basename(dir), dir)
+  return dir
 }
 
 test.describe("Markdown Sync", () => {
@@ -27,7 +35,7 @@ test.describe("Markdown Sync", () => {
       labels: ["test", "export"],
     })
 
-    const dir = tmpDir()
+    const dir = await vaultDir(kernel)
     try {
       const result = await kernel.exportMarkdown(dir, seedProject.id)
       expect(result.exported).toBe(1)
@@ -56,7 +64,7 @@ test.describe("Markdown Sync", () => {
     kernel,
     seedProject,
   }) => {
-    const dir = tmpDir()
+    const dir = await vaultDir(kernel)
     try {
       const md = `---
 id: ${seedProject.key}-99
@@ -95,7 +103,7 @@ This issue was created from a markdown file.
     kernel,
     seedProject,
   }) => {
-    const dir = tmpDir()
+    const dir = await vaultDir(kernel)
     try {
       const md = `---
 id: ${seedProject.key}-50
@@ -126,7 +134,7 @@ created_by: test-harness
     kernel,
     seedProject,
   }) => {
-    const dir = tmpDir()
+    const dir = await vaultDir(kernel)
     const filePath = path.join(dir, `${seedProject.key}-60.md`)
     try {
       // Create initial version
@@ -192,7 +200,7 @@ created_by: test-harness
       labels: ["beta", "gamma"],
     })
 
-    const dir = tmpDir()
+    const dir = await vaultDir(kernel)
     try {
       // Export
       const exported = await kernel.exportMarkdown(dir, seedProject.id)
@@ -221,7 +229,7 @@ created_by: test-harness
     kernel,
     seedProject,
   }) => {
-    const dir = tmpDir()
+    const dir = await vaultDir(kernel)
     try {
       // Create issue via markdown import
       const md = `---
@@ -270,7 +278,7 @@ Created outside the web UI.
     await kernel.moveIssue(issue.id, "todo")
 
     // Export and verify status in markdown
-    const dir = tmpDir()
+    const dir = await vaultDir(kernel)
     try {
       await kernel.exportMarkdown(dir, seedProject.id)
       const content = fs.readFileSync(

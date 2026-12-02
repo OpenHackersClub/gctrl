@@ -16,6 +16,9 @@ pub enum ContextError {
 
     #[error("serialization error: {0}")]
     Serialization(String),
+
+    #[error("invalid entry path {0}")]
+    InvalidPath(String),
 }
 
 impl From<duckdb::Error> for ContextError {

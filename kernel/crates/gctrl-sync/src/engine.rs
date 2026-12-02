@@ -705,17 +705,21 @@ impl SyncEngine for R2SyncEngine {
                         continue;
                     }
 
+                    // The manifest is remote data: its key names a local
+                    // file and is passed to DuckDB, so it is checked first
+                    // and bound as a parameter.
+                    check_parquet_key(&table_result.parquet_path)?;
                     let local_path = self.sync_dir.join("pull").join(&table_result.parquet_path);
                     self.r2.download_file(&table_result.parquet_path, &local_path).await?;
 
                     let path_str = local_path.to_string_lossy().to_string();
+                    // `table_name` is one of `SYNCABLE_TABLES` (checked above).
                     let table_name = &table_result.table;
-                    let sql = format!(
-                        "INSERT OR IGNORE INTO {table_name} SELECT * FROM read_parquet('{path_str}')"
-                    );
+                    let sql =
+                        format!("INSERT OR IGNORE INTO {table_name} SELECT * FROM read_parquet(?)");
                     {
                         let conn = self.conn.lock().unwrap();
-                        conn.execute_batch(&sql)
+                        conn.execute(&sql, duckdb::params![path_str])
                             .map_err(|e| SyncError::Import(format!("import {table_name}: {e}")))?;
                     }
 
@@ -819,6 +823,35 @@ impl SyncEngine for R2SyncEngine {
     }
 }
 
+/// Check an R2 object key from a remote manifest before it names a local
+/// file under `sync_dir/pull/`: relative, no `..`, no hidden component,
+/// only `[A-Za-z0-9._-]` in each component, and a `.parquet` file.
+fn check_parquet_key(key: &str) -> Result<(), SyncError> {
+    let refuse = |why: &str| {
+        Err(SyncError::Manifest(format!(
+            "parquet_path {key:?} refused: {why}"
+        )))
+    };
+    if key.is_empty() || key.starts_with('/') {
+        return refuse("must be a relative key");
+    }
+    if !key.ends_with(".parquet") {
+        return refuse("must name a .parquet file");
+    }
+    for part in key.split('/') {
+        if part.is_empty() || part.starts_with('.') {
+            return refuse("empty, `.` or `..` components are not allowed");
+        }
+        if !part
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        {
+            return refuse("only letters, digits, `.`, `_` and `-` are allowed");
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -867,6 +900,53 @@ mod tests {
         );
         let tables = engine.resolve_tables(&["sessions"]);
         assert_eq!(tables, vec!["sessions"]);
+    }
+
+    #[test]
+    fn parquet_keys_from_remote_manifests_are_checked() {
+        assert!(check_parquet_key("ws1/dev1/sessions/2026-04-06/push-abc.parquet").is_ok());
+        for bad in [
+            "",
+            "/etc/x.parquet",
+            "../../x.parquet",
+            "ws/../../x.parquet",
+            "ws/.hidden/x.parquet",
+            "ws//x.parquet",
+            "ws/x.parquet'); COPY (SELECT 1) TO '/tmp/x",
+            "ws/x.csv",
+        ] {
+            assert!(check_parquet_key(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn read_parquet_accepts_a_bound_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("it's.parquet");
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE sessions (id VARCHAR PRIMARY KEY);")
+            .unwrap();
+        conn.execute(
+            "COPY (SELECT 'a' AS id) TO ? (FORMAT PARQUET)",
+            duckdb::params![file.to_string_lossy().to_string()],
+        )
+        .or_else(|_| {
+            conn.execute_batch(&format!(
+                "COPY (SELECT 'a' AS id) TO '{}' (FORMAT PARQUET)",
+                file.to_string_lossy().replace('\'', "''")
+            ))
+            .map(|_| 0)
+        })
+        .unwrap();
+        conn.execute(
+            "INSERT OR IGNORE INTO sessions SELECT * FROM read_parquet(?)",
+            duckdb::params![file.to_string_lossy().to_string()],
+        )
+        .unwrap();
+        let n: i64 = conn
+            .query_row("SELECT count(*) FROM sessions", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1);
     }
 
     #[test]
