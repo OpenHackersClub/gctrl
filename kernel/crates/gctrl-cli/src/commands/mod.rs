@@ -1,4 +1,5 @@
 pub mod alert;
+pub mod api_auth;
 pub mod analytics;
 pub mod board;
 pub mod context;

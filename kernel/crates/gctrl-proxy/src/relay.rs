@@ -4,6 +4,12 @@
 //! Single-route HTTP relay (no MITM, no TLS). The agent (e.g. opencode)
 //! sees a normal OpenAI-compat endpoint; the upstream (e.g. LMStudio
 //! `:1234`) sees a normal client. Capture happens out-of-band.
+//!
+//! The daemon (`gctrl-cli serve`) wraps this router in the loopback Host
+//! allowlist, a refusal of non-loopback `Origin`s and the kernel API token
+//! check: clients send the token as their OpenAI API key. The upstream
+//! request is built fresh and carries no caller headers, so the token never
+//! leaves the machine.
 
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -79,6 +85,19 @@ async fn handle_chat_completions(
     headers: HeaderMap,
     body: String,
 ) -> Response {
+    // OpenAI-compatible clients always send JSON. Refusing other content
+    // types keeps form and `text/plain` posts, which a browser sends without
+    // a preflight, out of the relay.
+    if !is_json_content_type(&headers) {
+        return (
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Json(serde_json::json!({
+                "error": { "message": "Content-Type must be application/json" }
+            })),
+        )
+            .into_response();
+    }
+
     let session_id = extract_header(&headers, &relay.cfg.session_header);
     let service_name = extract_header(&headers, &relay.cfg.service_header);
 
@@ -293,6 +312,14 @@ async fn handle_unimplemented() -> impl IntoResponse {
     )
 }
 
+fn is_json_content_type(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
+}
+
 fn extract_header(headers: &HeaderMap, name: &str) -> Option<String> {
     headers
         .get(name)
@@ -379,6 +406,51 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("llm-relay"));
+    }
+
+    #[tokio::test]
+    async fn non_json_body_is_415_and_never_reaches_upstream() {
+        // Upstream is unreachable: a forwarded request would surface as 502.
+        let (relay, _) = test_relay("http://127.0.0.1:1");
+        for ct in [
+            None,
+            Some("text/plain"),
+            Some("application/x-www-form-urlencoded"),
+        ] {
+            let mut b = Request::builder()
+                .method("POST")
+                .uri("/v1/chat/completions");
+            if let Some(ct) = ct {
+                b = b.header("content-type", ct);
+            }
+            let resp = relay
+                .clone()
+                .router()
+                .oneshot(
+                    b.body(Body::from(r#"{"model":"m","messages":[]}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE, "{ct:?}");
+        }
+        let resp = relay
+            .router()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/chat/completions")
+                    .header("content-type", "Application/JSON; charset=utf-8")
+                    .body(Body::from(r#"{"model":"m","messages":[]}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::BAD_GATEWAY,
+            "JSON passes the check"
+        );
     }
 
     #[tokio::test]

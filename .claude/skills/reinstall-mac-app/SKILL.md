@@ -72,10 +72,10 @@ If any step fails, **stop before Phase 5**. The existing install stays untouched
 3. **Launch in place**: `xattr -dr com.apple.quarantine "$NEW_APP"` (tolerate "no such xattr"), then `open -n "$NEW_APP"`.
 4. **App stays up**: after 5 s, `pgrep -f "$NEW_APP/Contents/MacOS/gctrl"` still finds it. A crash on launch ends validation; report the newest `~/Library/Logs/DiagnosticReports/gctrl-*.ips`.
 5. **Kernel answers**: poll `curl -fsS http://127.0.0.1:4318/health` every 1 s for up to 30 s; the body has `"status":"ok"`. When no external kernel was listening, `pgrep -f "$NEW_APP/Contents/Resources/kernel/gctrl-kernel"` also finds the bundled sidecar.
-6. **First-view endpoints**, each a 2xx with parseable JSON:
-   - `curl -fsS --max-time 30 http://127.0.0.1:4318/api/agents`: the agents board, the first window's route. It can take up to 30 s on a cold transcript index.
-   - `curl -fsS --max-time 5 http://127.0.0.1:4318/api/macos/power`: the status item's state. Report `supported` for the summary.
-   - `curl -fsS --max-time 5 http://127.0.0.1:4318/api/macos/health`: `os` is `macos`. Report `permissions.accessibility` for the summary.
+6. **First-view endpoints**, each a 2xx with parseable JSON. Every `/api/*` route needs the kernel API token: `$GCTRL_API_TOKEN` when set, else `~/Library/Application Support/gctrl/api-token`. Define `kcurl() { curl -H @<(printf 'Authorization: Bearer %s\n' "${GCTRL_API_TOKEN:-$(cat ~/Library/Application\ Support/gctrl/api-token)}") "$@"; }` in bash; the header goes through a file descriptor, so the token stays out of the process list. A `401` means the token is missing or does not match the running kernel.
+   - `kcurl -fsS --max-time 30 http://127.0.0.1:4318/api/agents`: the agents board, the first window's route. It can take up to 30 s on a cold transcript index.
+   - `kcurl -fsS --max-time 5 http://127.0.0.1:4318/api/macos/power`: the status item's state. Report `supported` for the summary.
+   - `kcurl -fsS --max-time 5 http://127.0.0.1:4318/api/macos/health`: `os` is `macos`. Report `permissions.accessibility` for the summary.
 7. **Quit the test instance**: `osascript -e "tell application \"$NEW_APP\" to quit"`, wait up to 8 s, then `pkill -f "$NEW_APP/Contents/"`. Unregister the build copy so `gctrl://` links never resolve to it: `"$LSREGISTER" -u "$NEW_APP"`, where `LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister`.
 
 On failure: surface the failing check verbatim, tell the operator `/Applications/gctrl.app` is unchanged, and stop.

@@ -99,8 +99,11 @@ In `kernel/crates/gctrl-proxy/`:
 - `RelayConfig` carries `upstream_url`, `session_header`
   (default `x-session-id`), `service_header` (default `x-service-name`).
 - Request handling:
-  1. Read body, parse `model`, `messages`. Forward verbatim to the
-     upstream URL with original headers minus `Host`.
+  1. Refuse any `Content-Type` other than `application/json` with
+     `415`. Read body, parse `model`, `messages`. Forward the body
+     verbatim to the upstream URL with `Content-Type: application/json`
+     and no caller headers, so the caller's `Authorization` never
+     reaches the upstream.
   2. On response, parse `choices[0].message`, `usage.prompt_tokens`,
      `usage.completion_tokens`. **Streaming responses** (upstream
      `Content-Type: text/event-stream`) are tee'd: bytes pass through
@@ -125,6 +128,16 @@ In `kernel/crates/gctrl-proxy/`:
 Crate dependencies: `axum`, `hyper`, `reqwest`, `serde`, `serde_json`,
 `sha2`. The crate already had `tokio`, `chrono`, `uuid`,
 `gctrl-storage`.
+
+### Authentication
+
+The daemon wraps the relay router in three guards (`kernel/crates/gctrl-cli/src/commands/serve.rs`), outermost first:
+
+1. **Origin.** A request whose `Origin` is not `http(s)://localhost`, `127.0.0.1` or `[::1]` gets `403`; `null` counts as foreign. The relay sends no CORS headers.
+2. **Host.** The same loopback Host allowlist as the kernel router; a DNS-rebound hostname gets `403`.
+3. **Token.** Every request, including `POST /v1/chat/completions`, carries `Authorization: Bearer <token>` with the kernel API token ([shell/components.md § Authentication](shell/components.md#authentication)). OpenAI-compatible clients send their API key this way, so the token is configured as the client's API key. A missing or wrong token returns `401` with `{"error":"unauthorized"}`. Nothing on the relay is exempt.
+
+The upstream request is built fresh, so the token never leaves the machine. An upstream that needs its own key is out of scope for the relay; use `driver-llm` (below).
 
 ### Storage — `prompt_bodies` table
 
@@ -203,7 +216,9 @@ One-time, in `~/.config/opencode/opencode.json`:
       "npm": "@ai-sdk/openai-compatible",
       "name": "LM Studio (via gctrl)",
       "options": {
-        "baseURL": "http://127.0.0.1:4319/v1"
+        "baseURL": "http://127.0.0.1:4319/v1",
+        // The kernel API token; on Linux the file is ~/.local/share/gctrl/api-token.
+        "apiKey": "{file:~/Library/Application Support/gctrl/api-token}"
       },
       "models": {
         "google/gemma-3-26b": { "name": "gemma-3-26b (local via gctrl)" }
@@ -220,7 +235,7 @@ the `headers` option, or you can run through a small wrapper:
 ```sh
 SESSION=$(uuidgen)
 OPENAI_BASE_URL=http://127.0.0.1:4319/v1 \
-OPENAI_API_KEY=lm-studio \
+OPENAI_API_KEY="${GCTRL_API_TOKEN:-$(cat ~/Library/Application\ Support/gctrl/api-token)}" \
 opencode --header "x-session-id: $SESSION" \
          --header "x-service-name: opencode" \
          "fix the failing test in apps/board"
@@ -233,7 +248,9 @@ The relay doesn't care what the client is — anything that speaks
 
 ```sh
 SESSION=$(uuidgen)
+TOKEN="${GCTRL_API_TOKEN:-$(cat ~/Library/Application\ Support/gctrl/api-token)}"
 curl -X POST http://127.0.0.1:4319/v1/chat/completions \
+  -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN") \
   -H "content-type: application/json" \
   -H "x-session-id: $SESSION" \
   -H "x-service-name: my-script" \

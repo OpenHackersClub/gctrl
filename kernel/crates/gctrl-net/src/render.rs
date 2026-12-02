@@ -271,19 +271,44 @@ pub struct KernelBrowserBackend {
     base_url: String,
     wait_for: Option<String>,
     http: Client,
+    /// Kernel API token, present only when `base_url` is a loopback URL.
+    token: Option<String>,
 }
 
 impl KernelBrowserBackend {
     pub fn new(base_url: impl Into<String>, wait_for: Option<String>) -> Result<Self, NetError> {
+        let base_url = base_url.into();
         let http = Client::builder()
             .timeout(Duration::from_secs(60))
             .build()?;
+        let token = if is_loopback_url(&base_url) {
+            gctrl_core::api_token::client_api_token()
+        } else {
+            None
+        };
         Ok(Self {
-            base_url: base_url.into(),
+            base_url,
             wait_for,
             http,
+            token,
         })
     }
+
+    fn authed(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match &self.token {
+            Some(t) => req.bearer_auth(t),
+            None => req,
+        }
+    }
+}
+
+/// True when `url` parses and its host is loopback. The kernel token goes
+/// only to such URLs.
+fn is_loopback_url(url: &str) -> bool {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(gctrl_core::api_token::is_loopback_host))
+        .unwrap_or(false)
 }
 
 #[derive(Debug, Deserialize)]
@@ -298,15 +323,24 @@ struct KernelSessionInfo {
 #[async_trait]
 impl RenderBackend for KernelBrowserBackend {
     async fn render(&self, url: &str) -> Result<RenderedHtml, NetError> {
-        let session = acquire_kernel_session(&self.http, &self.base_url).await?;
-        let html_result = drive_cdp(&session.cdp_endpoint, url, self.wait_for.as_deref()).await;
+        let session = acquire_kernel_session(self).await?;
+        let cdp_token = self
+            .token
+            .as_deref()
+            .filter(|_| is_loopback_url(&session.cdp_endpoint));
+        let html_result = drive_cdp(
+            &session.cdp_endpoint,
+            cdp_token,
+            url,
+            self.wait_for.as_deref(),
+        )
+        .await;
         // Always best-effort release; ignore errors.
         let _ = self
-            .http
-            .delete(format!(
+            .authed(self.http.delete(format!(
                 "{}/api/browser/sessions/{}",
                 self.base_url, session.id
-            ))
+            )))
             .send()
             .await;
         let html = html_result?;
@@ -319,11 +353,14 @@ impl RenderBackend for KernelBrowserBackend {
 }
 
 async fn acquire_kernel_session(
-    http: &Client,
-    base_url: &str,
+    backend: &KernelBrowserBackend,
 ) -> Result<KernelSessionInfo, NetError> {
-    let resp = http
-        .post(format!("{}/api/browser/sessions", base_url))
+    let resp = backend
+        .authed(
+            backend
+                .http
+                .post(format!("{}/api/browser/sessions", backend.base_url)),
+        )
         .json(&serde_json::json!({ "ttlSeconds": 120 }))
         .send()
         .await?;
@@ -341,13 +378,26 @@ async fn acquire_kernel_session(
 
 async fn drive_cdp(
     ws_url: &str,
+    token: Option<&str>,
     target_url: &str,
     wait_for_selector: Option<&str>,
 ) -> Result<String, NetError> {
     use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    use tokio_tungstenite::tungstenite::http::{header::AUTHORIZATION, HeaderValue};
     use tokio_tungstenite::tungstenite::Message;
 
-    let (mut ws, _) = tokio_tungstenite::connect_async(ws_url)
+    let mut request = ws_url.into_client_request().map_err(cdp_err)?;
+    if let Some(t) = token {
+        let value =
+            HeaderValue::from_str(&format!("Bearer {t}")).map_err(|e| NetError::BackendError {
+                provider: "kernel-browser",
+                status: 0,
+                body: format!("api token is not a valid header value: {e}"),
+            })?;
+        request.headers_mut().insert(AUTHORIZATION, value);
+    }
+    let (mut ws, _) = tokio_tungstenite::connect_async(request)
         .await
         .map_err(|e| NetError::BackendError {
             provider: "kernel-browser",
@@ -527,6 +577,21 @@ struct CfEnvelope {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kernel_token_goes_only_to_loopback_urls() {
+        assert!(is_loopback_url("http://127.0.0.1:4318"));
+        assert!(is_loopback_url(
+            "ws://127.0.0.1:4318/api/browser/sessions/x/cdp?token=t"
+        ));
+        assert!(is_loopback_url("http://localhost:4318"));
+        assert!(is_loopback_url("http://[::1]:4318"));
+        assert!(!is_loopback_url("http://example.com:4318"));
+        assert!(!is_loopback_url("http://127.0.0.1.example.com"));
+        assert!(!is_loopback_url("not a url"));
+        let remote = KernelBrowserBackend::new("http://example.com", None).unwrap();
+        assert!(remote.token.is_none());
+    }
 
     #[test]
     fn render_mode_static_default() {

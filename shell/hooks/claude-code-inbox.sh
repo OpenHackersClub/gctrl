@@ -14,6 +14,8 @@
 #
 # Env knobs:
 #   GCTRL_KERNEL_PORT        kernel HTTP port (default 4318)
+#   GCTRL_API_TOKEN          kernel API token; default: the `api-token` file
+#                            in the gctrl data directory
 #   GCTRL_INBOX_HOOK_TTL     expires_at offset in seconds for permission
 #                            prompts (default 3600; 0 disables expiry)
 #   GCTRL_INBOX_HOOK_DISABLE set to 1 to no-op the hook entirely
@@ -171,11 +173,35 @@ REQUEST_BODY=$(jq -n \
   + (if $expires_at != "" then { expires_at: $expires_at } else {} end)
   + (if $project_key != "" then { project_key: $project_key } else {} end)') || exit 0
 
+# ── Kernel API token: $GCTRL_API_TOKEN, else <gctrl data dir>/api-token ──
+kernel_token() {
+  if [ -n "${GCTRL_API_TOKEN:-}" ]; then
+    printf '%s' "$GCTRL_API_TOKEN"
+    return
+  fi
+  local dir="$HOME/.local/share/gctrl"
+  if [ "$(uname -s)" = "Darwin" ]; then
+    local native="$HOME/Library/Application Support/gctrl"
+    # Mirrors the kernel: a pre-move install keeps its legacy directory.
+    if [ -d "$native" ] || [ ! -f "$dir/gctrl.duckdb" ]; then dir="$native"; fi
+  fi
+  [ -r "$dir/api-token" ] && tr -d '[:space:]' < "$dir/api-token"
+}
+TOKEN=$(kernel_token)
+
 PORT="${GCTRL_KERNEL_PORT:-4318}"
-curl -fsS --connect-timeout 1 --max-time 3 \
-  -X POST -H 'Content-Type: application/json' \
-  -d "$REQUEST_BODY" \
-  "http://127.0.0.1:${PORT}/api/inbox/messages" >/dev/null 2>&1 \
-  || warn "kernel unreachable on :${PORT}; message dropped (fail-open)"
+post() {
+  curl -fsS --connect-timeout 1 --max-time 3 \
+    -X POST -H 'Content-Type: application/json' "$@" \
+    -d "$REQUEST_BODY" \
+    "http://127.0.0.1:${PORT}/api/inbox/messages" >/dev/null 2>&1
+}
+# The header goes through a file descriptor so the token never appears in
+# the process list.
+if [ -n "$TOKEN" ]; then
+  post -H @<(printf 'Authorization: Bearer %s\n' "$TOKEN")
+else
+  post
+fi || warn "kernel unreachable or rejected the API token on :${PORT}; message dropped (fail-open)"
 
 exit 0

@@ -13,6 +13,7 @@ import { Console, Effect, Option, Schema } from "effect"
 import { mkdir, readFile, writeFile, access } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { KernelClient } from "../services/KernelClient"
+import { kernelTokenFor, unauthorizedHint } from "../lib/kernel-token"
 
 const DEFAULT_LLM_URL = "http://127.0.0.1:4319/v1/chat/completions"
 const DEFAULT_MODEL = "claude-opus-4-7"
@@ -80,6 +81,9 @@ const callLlm = (params: {
   maxTokens: number
 }) =>
   Effect.gen(function* () {
+    // The kernel relay takes the kernel API token as its OpenAI API key; it
+    // is sent only to loopback URLs.
+    const token = kernelTokenFor(params.url)
     const res = yield* Effect.tryPromise({
       try: () =>
         fetch(params.url, {
@@ -87,6 +91,7 @@ const callLlm = (params: {
           headers: {
             "content-type": "application/json",
             "x-service-name": "gctrl-app-bootstrap",
+            ...(token ? { authorization: `Bearer ${token}` } : {}),
           },
           body: JSON.stringify({
             model: params.model,
@@ -102,6 +107,10 @@ const callLlm = (params: {
           `LLM call failed (url=${params.url}). Is the kernel relay running? ${e}`,
         ),
     })
+
+    if (res.status === 401) {
+      return yield* Effect.fail(new BootstrapError(`LLM 401: ${unauthorizedHint()}`))
+    }
 
     if (!res.ok) {
       const body = yield* Effect.tryPromise({

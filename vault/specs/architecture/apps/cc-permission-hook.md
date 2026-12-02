@@ -110,7 +110,7 @@ The key is sanitized to `[A-Za-z0-9._-]{1,64}`.
    - `cwd`: from the hook payload
    - `term_program`, `term_program_version`: env passthrough
    - empty fields are omitted, never sent as `""`
-4. POST to `http://127.0.0.1:4318/api/inbox/messages` (port via `GCTRL_KERNEL_PORT`). JSON is built exclusively with `jq -n --arg` — no string interpolation.
+4. POST to `http://127.0.0.1:4318/api/inbox/messages` (port via `GCTRL_KERNEL_PORT`) with `Authorization: Bearer <token>`: `$GCTRL_API_TOKEN` when set, else the kernel's `api-token` file ([shell/components.md § Authentication](../../implementation/shell/components.md#authentication)). The header reaches `curl` through a file descriptor, so the token never appears in the process list. JSON is built exclusively with `jq -n --arg` — no string interpolation.
 5. **Always exit `0`.** No stdout. The hook can never block, slow (curl budget: 1 s connect / 3 s total), or influence Claude Code.
 
 ### Edge cases

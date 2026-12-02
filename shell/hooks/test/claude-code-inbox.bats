@@ -22,6 +22,10 @@ teardown_file() {
 
 setup() {
   : > "$CAPTURE_FILE"
+  : > "$CAPTURE_FILE.auth"
+  export HOME="$BATS_TEST_TMPDIR/home"
+  mkdir -p "$HOME"
+  unset GCTRL_API_TOKEN || true
   export GCTRL_KERNEL_PORT="$MOCK_PORT"
   export TERM_PROGRAM="iTerm.app"
   export TERM_PROGRAM_VERSION="3.5.0"
@@ -30,6 +34,15 @@ setup() {
 }
 
 last_capture() { tail -n 1 "$CAPTURE_FILE"; }
+last_auth() { tail -n 1 "$CAPTURE_FILE.auth"; }
+
+token_dir() {
+  if [ "$(uname -s)" = "Darwin" ]; then
+    echo "$HOME/Library/Application Support/gctrl"
+  else
+    echo "$HOME/.local/share/gctrl"
+  fi
+}
 
 notification_event() { # $1 = notification_type
   jq -n --arg nt "$1" '{
@@ -189,4 +202,26 @@ notification_event() { # $1 = notification_type
   run bash -c "echo '$(notification_event permission_prompt)' | env -u TERM_PROGRAM '$HOOK'"
   [ "$status" -eq 0 ]
   [ "$(jq -r .context.terminal.app < "$CAPTURE_FILE")" = "unknown" ]
+}
+
+@test "sends GCTRL_API_TOKEN as a bearer header" {
+  export GCTRL_API_TOKEN="env-token-0123456789abcdef0123456789"
+  run bash -c "echo '$(notification_event permission_prompt)' | '$HOOK'"
+  [ "$status" -eq 0 ]
+  [ "$(last_auth)" = "Bearer env-token-0123456789abcdef0123456789" ]
+}
+
+@test "falls back to the api-token file in the gctrl data directory" {
+  mkdir -p "$(token_dir)"
+  printf 'file-token-abc\n' > "$(token_dir)/api-token"
+  run bash -c "echo '$(notification_event permission_prompt)' | '$HOOK'"
+  [ "$status" -eq 0 ]
+  [ "$(last_auth)" = "Bearer file-token-abc" ]
+}
+
+@test "sends no Authorization header when no token exists" {
+  run bash -c "echo '$(notification_event permission_prompt)' | '$HOOK'"
+  [ "$status" -eq 0 ]
+  [ "$(last_auth)" = "" ]
+  [ "$(jq -r .kind <<<"$(last_capture)")" = "permission_request" ]
 }

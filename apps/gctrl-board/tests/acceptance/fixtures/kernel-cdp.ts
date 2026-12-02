@@ -14,6 +14,7 @@
  */
 
 import type { CapturedRequest, ConsoleEntry, ObservabilityReport } from "./cdp"
+import { kernelAuthHeaders } from "./kernel-auth"
 
 interface KernelRequest {
   requestId: string
@@ -51,7 +52,9 @@ export class KernelCDPObserver {
   async disable(): Promise<void> {}
 
   private async fetchJson<T>(path: string): Promise<T> {
-    const res = await fetch(`${this.baseUrl}${path}`)
+    const res = await fetch(`${this.baseUrl}${path}`, {
+      headers: kernelAuthHeaders(this.baseUrl),
+    })
     if (!res.ok) {
       throw new Error(
         `kernel recorder fetch ${path} → ${res.status} ${res.statusText}`

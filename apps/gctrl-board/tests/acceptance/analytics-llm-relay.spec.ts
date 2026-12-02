@@ -24,6 +24,7 @@
  * control via the request body / x-service-name header.
  */
 import { test, expect } from "./fixtures/test"
+import { kernelAuthHeaders } from "./fixtures/kernel-auth"
 
 const RELAY_PORT = Number(process.env.GCTRL_RELAY_PORT ?? 14319)
 const RELAY_URL = `http://127.0.0.1:${RELAY_PORT}/v1/chat/completions`
@@ -55,6 +56,8 @@ async function callRelay(opts?: {
       "Content-Type": "application/json",
       "x-session-id": sessionId,
       "x-service-name": serviceName,
+      // The relay takes the kernel API token as the OpenAI API key.
+      ...kernelAuthHeaders(RELAY_URL),
     },
     body: JSON.stringify({
       model,

@@ -2,6 +2,7 @@ import { defineConfig } from "vite"
 import react from "@vitejs/plugin-react"
 import tailwindcss from "@tailwindcss/vite"
 import path from "node:path"
+import { injectKernelToken } from "./dev-kernel-auth"
 
 export default defineConfig({
   root: path.resolve(__dirname),
@@ -22,9 +23,14 @@ export default defineConfig({
     // Tailnet access (`tailscale serve`) sends the MagicDNS host.
     allowedHosts: [".ts.net"],
     proxy: {
+      // The proxy adds the kernel API token; the browser never sees it.
       "/api": {
         target: `http://localhost:${process.env.GCTRL_KERNEL_PORT ?? "4318"}`,
         changeOrigin: true,
+        configure: (proxy) => {
+          proxy.on("proxyReq", injectKernelToken)
+          proxy.on("proxyReqWs", injectKernelToken)
+        },
       },
     },
   },

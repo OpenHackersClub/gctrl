@@ -138,7 +138,7 @@ CDP gives arbitrary code execution against the page. The WS proxy MUST validate 
 
 - Tokens are random 32-byte URL-safe base64 strings, generated via `getrandom`.
 - Stored in-memory only (never written to DuckDB) — they expire when the session does.
-- Embedded in `cdp_endpoint` as `?token=...` for client convenience; also accepted as `Authorization: Bearer <token>` for clients that prefer headers.
+- Embedded in `cdp_endpoint` as `?token=...`. The upgrade request, like every kernel route, also carries the kernel API token in `Authorization: Bearer` ([shell/components.md § Authentication](../shell/components.md#authentication)), so the session token travels in the query string. The handler still reads a session token from `Authorization` when `?token=` is absent, but the kernel token check rejects that request first.
 - On expiry / release, the token is invalidated and any active WS is closed with code `4001 session_expired`.
 
 ### CDP proxy

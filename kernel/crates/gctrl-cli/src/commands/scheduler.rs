@@ -141,8 +141,18 @@ pub async fn run_now(db_path: &str, id_or_name: &str, daemon_url: &str) -> Resul
         .get_schedule(id_or_name)?
         .ok_or_else(|| anyhow!("no schedule named or with id '{id_or_name}'"))?;
     let url = format!("{}/api/schedules/{}/run", daemon_url.trim_end_matches('/'), sched.id);
-    let resp = reqwest::Client::new()
-        .post(&url)
+    let mut req = reqwest::Client::new().post(&url);
+    // The token goes only to a loopback daemon; `--daemon` may name another host.
+    let loopback = reqwest::Url::parse(daemon_url)
+        .ok()
+        .and_then(|u| u.host_str().map(gctrl_core::api_token::is_loopback_host))
+        .unwrap_or(false);
+    if loopback {
+        if let Some(token) = gctrl_core::api_token::client_api_token() {
+            req = req.bearer_auth(token);
+        }
+    }
+    let resp = req
         .send()
         .await
         .map_err(|e| anyhow!("contacting daemon at {daemon_url}: {e}"))?;

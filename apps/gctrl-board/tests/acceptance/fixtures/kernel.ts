@@ -11,6 +11,7 @@
  */
 
 import { accessHeaders, accessOrigin } from "./access"
+import { kernelAuthHeaders } from "./kernel-auth"
 
 const DEFAULT_KERNEL_URL = `http://localhost:${process.env.GCTRL_KERNEL_PORT ?? 14318}`
 
@@ -82,7 +83,12 @@ export class KernelTestClient {
       new URL(this.baseUrl).origin === accessOrigin() ? accessHeaders() : {}
     const res = await fetch(`${this.baseUrl}${path}`, {
       ...init,
-      headers: { "Content-Type": "application/json", ...access, ...init?.headers },
+      headers: {
+        "Content-Type": "application/json",
+        ...access,
+        ...kernelAuthHeaders(this.baseUrl),
+        ...init?.headers,
+      },
     })
     if (!res.ok) {
       const text = await res.text()

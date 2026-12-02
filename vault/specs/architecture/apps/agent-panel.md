@@ -397,4 +397,4 @@ sequenceDiagram
 
 1. `/api/agents/*` is served only by the local kernel. The gctrl-board Cloudflare Worker does not proxy it, so prompts and paths stay on the machine.
 2. First prompts are files readable only by the user, deleted 7 days after they are written.
-2. The kernel's host-allowlist middleware limits every route to loopback Host headers.
+2. The kernel's host-allowlist middleware limits every route to loopback Host headers, and every `/api/agents/*` route requires the kernel API token ([shell/components.md § Authentication](../../implementation/shell/components.md#authentication)).
