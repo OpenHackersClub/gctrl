@@ -38,13 +38,21 @@ pub struct MapUpdate {
     pub reply: Option<String>,
 }
 
+/// The pattern [`valid_native_id`] enforces, as error messages quote it.
+pub const NATIVE_ID_PATTERN: &str = r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}";
+
+/// A native id that is safe as a file name and as a resume argument: it
+/// starts with a letter or digit, so it can never read as a flag.
+pub fn valid_native_id(native: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(&format!("^{NATIVE_ID_PATTERN}$")).expect("valid regex"));
+    re.is_match(native)
+}
+
 /// `<harness prefix>:<native id>` with a known prefix and a safe native id.
 pub fn valid_run_id(id: &str) -> bool {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re =
-        RE.get_or_init(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$").expect("valid regex"));
     id.split_once(':').is_some_and(|(prefix, native)| {
-        Harness::ALL.iter().any(|h| h.prefix() == prefix) && re.is_match(native)
+        Harness::ALL.iter().any(|h| h.prefix() == prefix) && valid_native_id(native)
     })
 }
 
@@ -215,6 +223,11 @@ mod tests {
         assert!(!valid_run_id("other:abc"));
         assert!(!valid_run_id("codex:../etc"));
         assert!(!valid_run_id("codex"));
+        assert!(!valid_run_id("claude:--dangerously-skip-permissions"));
+        assert!(!valid_native_id("-c"));
+        assert!(!valid_native_id(".hidden"));
+        assert!(!valid_native_id(""));
+        assert!(valid_native_id("26e3373e-8358-416b-83f3-355a59325193"));
     }
 
     #[test]

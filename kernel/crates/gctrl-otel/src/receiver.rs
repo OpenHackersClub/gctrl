@@ -2172,17 +2172,88 @@ struct BoardCommentBody {
     session_id: Option<String>,
 }
 
+/// Whether issue `id` may take a dispatch comment now. The dispatch comment
+/// is the brief orch hands the agent, so it follows a move to `in_progress`:
+/// the issue must be `in_progress`, and no dispatch comment may have been
+/// posted since its latest move there. Any other comment, whatever its
+/// header or author type, never becomes a brief.
+fn dispatch_comment_allowed(sqlite: &SqliteStore, id: &str) -> Result<(), (StatusCode, String)> {
+    use gctrl_core::IssueStatus;
+    let internal = |e: gctrl_core::GctlError| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    let issue = sqlite
+        .get_board_issue(id)
+        .map_err(internal)?
+        .ok_or_else(|| (StatusCode::NOT_FOUND, format!("issue not found: {id}")))?;
+    let conflict = |m: &str| Err((StatusCode::CONFLICT, m.to_string()));
+    if issue.status != IssueStatus::InProgress {
+        return conflict("a dispatch comment follows a move to in_progress");
+    }
+    let moved = sqlite
+        .list_board_events(id)
+        .map_err(internal)?
+        .into_iter()
+        .filter(|e| {
+            e.event_type == "status_changed"
+                && e.data.get("to").and_then(|v| v.as_str())
+                    == Some(IssueStatus::InProgress.as_str())
+        })
+        .map(|e| e.timestamp)
+        .max();
+    let Some(moved) = moved else {
+        return conflict("a dispatch comment follows a move to in_progress");
+    };
+    let posted = sqlite
+        .list_board_comments(id)
+        .map_err(internal)?
+        .iter()
+        .any(|c| c.is_dispatch() && c.created_at >= moved);
+    if posted {
+        return conflict("this move to in_progress already has its dispatch comment");
+    }
+    Ok(())
+}
+
 async fn board_add_comment(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
     Json(body): Json<BoardCommentBody>,
 ) -> impl IntoResponse {
-    let comment = gctrl_core::BoardComment {
+    use gctrl_core::BoardComment;
+    if !matches!(body.author_type.as_str(), "human" | "agent") {
+        return (
+            StatusCode::BAD_REQUEST,
+            "author_type must be human or agent".to_string(),
+        )
+            .into_response();
+    }
+    // The reserved authors are the server's to vouch for: orch writes its
+    // run comments in-process, and the dispatch author is accepted only on
+    // the dispatch path, with the author fields set here.
+    let (author_name, author_type) = match body.author_id.as_str() {
+        BoardComment::ORCH_AUTHOR_ID => {
+            return (
+                StatusCode::FORBIDDEN,
+                "the orch author is reserved for the orchestrator".to_string(),
+            )
+                .into_response()
+        }
+        BoardComment::DISPATCH_AUTHOR_ID => {
+            if let Err(e) = dispatch_comment_allowed(&state.sqlite, &id) {
+                return e.into_response();
+            }
+            (
+                BoardComment::DISPATCH_AUTHOR_ID.to_string(),
+                "agent".to_string(),
+            )
+        }
+        _ => (body.author_name, body.author_type),
+    };
+    let comment = BoardComment {
         id: uuid::Uuid::new_v4().to_string(),
         issue_id: id,
         author_id: body.author_id,
-        author_name: body.author_name,
-        author_type: body.author_type,
+        author_name,
+        author_type,
         body: body.body,
         created_at: chrono::Utc::now(),
         session_id: body.session_id,

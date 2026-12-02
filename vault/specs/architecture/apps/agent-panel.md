@@ -155,11 +155,13 @@ The **Needs you** column is computed by the board. A live run is in Needs you wh
 | The current row differs from `expected` | 409 | `hand-off \1 changed; refresh before approving` |
 | Not live, or live with no tty | 409 | `the session is not running` / `the session has no terminal` |
 | Live status `busy` or `unknown` | 409 | `the agent is mid-turn; approve once the turn ends` |
+| Sent by a process inside a live agent run | 403 | `an approval comes from the operator, not from inside agent run <id>` |
 
 1. Only an idle run takes the answer. Mid-turn, a permission or approval prompt can be open, and a typed `1` would answer the prompt instead.
 2. The kernel MUST refresh liveness and the map before checking. It MUST reject a row whose number, recipient, type, action, reason or pin state differs from `expected`, including a replacement that reuses the same number.
 3. The line and the Return go as two writes 0.3 s apart. A terminal UI that reads both in one chunk takes it for a paste and inserts the Return as a newline.
 4. The kernel composes the line from `n`; mac-comm accepts one line of printable ASCII (1 to 200 characters) and passes it to AppleScript as an `argv` item.
+5. The kernel finds the process that sent the request from the connection's peer address (`lsof` on the loopback socket) and refuses it when that process is a live run's process or a descendant of one. The desktop app and the operator's shell run outside every run. A process that detaches from its run's process tree escapes this check; telling the operator's client from an agent outright needs a credential per client.
 
 `POST /api/agents/gather` with `{"ids": ["claude:…", "codex:…"], "close_old": true}`
 
@@ -180,7 +182,7 @@ The **Needs you** column is computed by the board. A live run is in Needs you wh
 | `moved` | Was idle; stopped, then resumed in the gather window |
 | `queued` | Mid-turn or status unknown; moves when its turn ends |
 | `stopped` | Stopped, but the resume failed; the run is Resumable on the board |
-| `skipped` | `unknown_run`, `already_queued`, `cwd_missing`, `no_tty` or `did_not_exit` |
+| `skipped` | `unknown_run`, `already_queued`, `cwd_missing`, `invalid_id`, `no_tty` or `did_not_exit` |
 
 A body with no ids returns 400. When opening the window fails, the call returns the mac-comm error status (403 when Automation is denied) and no run is stopped.
 
@@ -209,6 +211,7 @@ A body with no ids returns 400. When opening the window fails, the call returns 
 | Harness with no start argv | 400 | `harness does not start with a prompt` |
 | Prompt over 64 KiB after trimming | 413 | `prompt is over 64 KiB` |
 | Prompt contains NUL | 400 | `prompt contains NUL` |
+| Sent by a process inside a live agent run | 403 | `starting a run comes from the operator, not from inside agent run <id>`; the check is the one approval makes |
 | Automation denied | 403 | From mac-comm |
 
 `POST /api/agents/{id}/map` reports a session map for any harness, so a Codex, Hermes or Pi session (or a hook) can show the same goal, steps and hand-offs as a Claude session:
@@ -221,11 +224,11 @@ A body with no ids returns 400. When opening the window fails, the call returns 
 
 1. The body takes the session-map update tool's fields (`goal`, `status`, `summary`, `name`, `steps`) plus `handoffs`, `clearHandoffs`, `refs`, `repo`, `branch` and `reply`. A field left out keeps its value; a list replaces the stored list.
 2. `reply` is the text of the session's final reply. When it holds a hand-off table (header `\ | Who | Type | Action | Why`, as in the harness hand-off convention), the table's rows replace the hand-offs that are not pinned; a reply without one leaves them. The last such table outside a code fence counts. A row's `\N` is its `n`, the `[SignOff]`, `[Ops]` or `[Task]` tag its type, and the text after a leading emoji its `who`.
-3. `{id}` is `<harness prefix>:<native id>` with a known prefix; the run need not be indexed yet.
+3. `{id}` is `<harness prefix>:<native id>` with a known prefix (400 otherwise). Only a process inside the live run `{id}` writes its map: the kernel finds the sending process from the connection's peer address, never from the body, and requires it to be the run's process or a descendant of it. 403 when it belongs to another run, to no run, or cannot be found. Another run's agent therefore cannot rewrite the hand-off rows the operator approves.
 4. 400 when `status`, a step status or a hand-off type is outside its set, or past 50 steps, 30 hand-offs or 40 refs. Text is cut to 300 characters; refs keep `https://` URLs only.
 5. The response is the stored map; the next list reflects it.
 
-`POST /api/agents/map` takes the same body plus `pid`, for a command that runs inside a session and knows its own process but not its run id. The run is the live run whose process is `pid` or the nearest ancestor of it. The response is `{"id", "map"}`; 404 when no live run owns the process.
+`POST /api/agents/map` takes the same body, for a command that runs inside a session and does not know its run id. The run is the live run that holds the sending process, found from the connection as above. An optional `pid` must belong to the same run. The response is `{"id", "map"}`; 403 when the sender is inside no live run, or `pid` is outside the sender's run.
 
 ## Open and resume
 
@@ -264,7 +267,7 @@ sequenceDiagram
    | Hermes Agent | `hermes --resume <id>` |
    | Pi | `pi --session <id>` |
 
-2. Every argv token, `<id>` included, matches `^[A-Za-z0-9._=:/@+-]{1,128}$`. `<cwd>` passes the mac-comm `cwd` validator, which excludes `'`, so single quotes are safe.
+2. `<id>` matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`: it starts with a letter or digit, so an id read from a harness store never becomes a flag. A run whose id fails has no `resume_command`, Open returns 400, and gather skips it (`invalid_id`) before stopping it. Every argv token, `<id>` included, matches `^[A-Za-z0-9._=:/@+-]{1,128}$`. `<cwd>` passes the mac-comm `cwd` validator, which excludes `'`, so single quotes are safe.
 3. AppleScript receives the command as an `argv` item and never concatenates it into script text.
 4. `write text` MUST type into the tab's interactive login shell so user shell functions and aliases apply. After `cd`, the command MUST apply `direnv export bash` when direnv is available, before invoking the harness. Failed environment activation MUST prevent launch. This applies the project's `CLAUDE_CONFIG_DIR` before a Bash prompt hook runs.
 5. Claude keys transcripts by cwd slug and cannot resume from another directory. When `cwd_exists` is false, the board disables Resume.

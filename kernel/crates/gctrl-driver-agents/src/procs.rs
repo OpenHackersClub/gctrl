@@ -1,7 +1,10 @@
 //! Process table probe: `ps` for pid, parent pid, start time, tty and argv;
-//! `lsof` for the working directory of Codex processes.
+//! `lsof` for the working directory of Codex processes and for the process
+//! on the other end of a loopback HTTP connection.
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::path::Path;
 use std::process::Command;
 
 // Absolute paths: the launchd kernel's PATH can leave out /usr/sbin.
@@ -188,6 +191,52 @@ pub fn cwds(pids: &[u32]) -> HashMap<u32, String> {
     }
 }
 
+/// Parse `lsof -Fpn -iTCP@<peer>` output into the pid that holds the client
+/// end of the connection: the socket whose name reads `<peer>-><server>`.
+/// lsof lists both ends, so the server's own socket (`<server>-><peer>`) is
+/// skipped by the prefix.
+pub fn parse_lsof_peer(out: &str, peer: SocketAddr) -> Option<u32> {
+    let prefix = format!("{peer}->");
+    let mut pid: Option<u32> = None;
+    for line in out.lines() {
+        if let Some(rest) = line.strip_prefix('p') {
+            pid = rest.parse().ok();
+        } else if let Some(name) = line.strip_prefix('n') {
+            if name.starts_with(&prefix) {
+                return pid;
+            }
+        }
+    }
+    None
+}
+
+/// The pid of the local process on the other end of a loopback TCP
+/// connection whose client address is `peer`. `None` when the peer is not
+/// loopback, when lsof is missing, or when the socket belongs to a process
+/// lsof cannot see (another user's).
+pub fn tcp_peer_pid(peer: SocketAddr) -> Option<u32> {
+    let peer = SocketAddr::new(peer.ip().to_canonical(), peer.port());
+    if !peer.ip().is_loopback() {
+        return None;
+    }
+    let lsof = if Path::new(LSOF).exists() {
+        LSOF
+    } else {
+        "lsof"
+    };
+    let out = Command::new(lsof)
+        .args(["-nP", "-w", "-Fpn", "-sTCP:ESTABLISHED"])
+        .arg(format!("-iTCP@{peer}"))
+        .output();
+    match out {
+        Ok(o) => parse_lsof_peer(&String::from_utf8_lossy(&o.stdout), peer),
+        Err(e) => {
+            tracing::warn!(error = %e, "lsof unavailable");
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,6 +328,44 @@ mod tests {
             normalize_lstart("Fri Nov  7 09:01:02 2026"),
             "Fri Nov 7 09:01:02 2026"
         );
+    }
+
+    #[test]
+    fn parses_the_client_end_of_a_connection() {
+        let peer: SocketAddr = "127.0.0.1:54693".parse().unwrap();
+        // The server's socket comes first; the client's is the one named
+        // `<peer>->…`.
+        let out = "p100\nf9\nn127.0.0.1:4318->127.0.0.1:54693\np58201\nf4\nn127.0.0.1:54693->127.0.0.1:4318\n";
+        assert_eq!(parse_lsof_peer(out, peer), Some(58201));
+        assert_eq!(
+            parse_lsof_peer("p100\nf9\nn127.0.0.1:4318->127.0.0.1:54693\n", peer),
+            None
+        );
+        let v6: SocketAddr = "[::1]:54697".parse().unwrap();
+        assert_eq!(
+            parse_lsof_peer("p7\nf7\nn[::1]:54697->[::1]:4318\n", v6),
+            Some(7)
+        );
+        // A port that only shares a prefix does not match.
+        assert_eq!(
+            parse_lsof_peer("p8\nf4\nn127.0.0.1:546930->127.0.0.1:4318\n", peer),
+            None
+        );
+    }
+
+    #[test]
+    fn remote_peers_have_no_local_process() {
+        assert_eq!(tcp_peer_pid("192.0.2.1:5000".parse().unwrap()), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn finds_the_process_on_the_client_end() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = std::net::TcpStream::connect(server.local_addr().unwrap()).unwrap();
+        let (_accepted, peer) = server.accept().unwrap();
+        assert_eq!(peer, client.local_addr().unwrap());
+        assert_eq!(tcp_peer_pid(peer), Some(std::process::id()));
     }
 
     #[test]

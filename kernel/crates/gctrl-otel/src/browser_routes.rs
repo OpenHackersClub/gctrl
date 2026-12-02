@@ -3,11 +3,13 @@
 //! Mounts `/api/browser/*` onto the kernel router:
 //!
 //! - `GET    /api/browser/health`               — pool config + chromium version
-//! - `GET    /api/browser/sessions`             — list active sessions
-//! - `POST   /api/browser/sessions`             — acquire a session (real)
-//! - `GET    /api/browser/sessions/:id`         — get one session
+//! - `GET    /api/browser/sessions`             — list active sessions (no tokens)
+//! - `POST   /api/browser/sessions`             — acquire a session; the only
+//!   response that carries its CDP token
+//! - `GET    /api/browser/sessions/:id`         — get one session (no token)
 //! - `DELETE /api/browser/sessions/:id`         — release immediately
-//! - `WS     /api/browser/sessions/:id/cdp`     — token-gated CDP proxy
+//! - `WS     /api/browser/sessions/:id/cdp`     — token-gated CDP proxy; refuses
+//!   a non-loopback `Origin`
 //!
 //! Recorder routes (`/network`, `/console`, `/metrics`, `/report`) live in
 //! `recorder_routes.rs` (PR3). They consume the same `Pool` via subscribe.
@@ -27,8 +29,8 @@ use axum::{
     Json, Router,
 };
 use gctrl_browser::{
-    run_proxy, BrowserConfig, BrowserError, MockLauncher, Pool, RealLauncher, SessionId,
-    SessionOptions,
+    is_loopback_origin, run_proxy, BrowserConfig, BrowserError, MockLauncher, Pool, RealLauncher,
+    SessionId, SessionOptions,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -172,6 +174,22 @@ async fn cdp_attach(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> axum::response::Response {
+    // A WebSocket is not subject to CORS, so a page on any site could open
+    // one. CDP clients send no Origin; a browser always does.
+    if let Some(origin) = headers.get(axum::http::header::ORIGIN) {
+        let allowed = origin.to_str().is_ok_and(is_loopback_origin);
+        if !allowed {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error": "origin_not_allowed",
+                    "message": "the CDP endpoint accepts only loopback origins",
+                })),
+            )
+                .into_response();
+        }
+    }
+
     let st = state().await;
     let sid = SessionId::from(id);
 
@@ -472,6 +490,100 @@ mod tests {
         let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(v["sourceSessionId"], src.id.to_string());
         assert!(v["session"]["id"].is_string());
+    }
+
+    /// Status code of a WebSocket upgrade request sent to a live server.
+    async fn upgrade_status(addr: std::net::SocketAddr, path: &str, origin: Option<&str>) -> u16 {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let origin = origin
+            .map(|o| format!("Origin: {o}\r\n"))
+            .unwrap_or_default();
+        let req = format!(
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\n\
+             Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n{origin}\r\n"
+        );
+        stream.write_all(req.as_bytes()).await.unwrap();
+        let mut buf = [0u8; 64];
+        let n = stream.read(&mut buf).await.unwrap();
+        let line = String::from_utf8_lossy(&buf[..n]);
+        line.split_whitespace().nth(1).unwrap().parse().unwrap()
+    }
+
+    #[tokio::test]
+    async fn list_and_get_never_return_the_token() {
+        let _g = TEST_LOCK.lock().unwrap();
+        let cfg = Arc::new(BrowserConfig::default());
+        let launcher = Arc::new(MockLauncher::new("ws://127.0.0.1:0/fake"));
+        let pool = Arc::new(Pool::new(cfg, launcher, "ws://127.0.0.1:4318".into()));
+        install_test_state(Arc::clone(&pool));
+        let resp = app()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/browser/sessions")
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let created: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let token = created["token"].as_str().unwrap().to_string();
+        assert!(created["cdpEndpoint"].as_str().unwrap().ends_with(&token));
+
+        let id = created["id"].as_str().unwrap();
+        for uri in [
+            "/api/browser/sessions".to_string(),
+            format!("/api/browser/sessions/{id}"),
+        ] {
+            let resp = app()
+                .oneshot(Request::builder().uri(&uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+            let body = resp.into_body().collect().await.unwrap().to_bytes();
+            let text = String::from_utf8_lossy(&body);
+            assert!(!text.contains(&token), "{uri} leaked the token: {text}");
+            assert!(!text.contains("\"token\""), "{uri}: {text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn cdp_attach_refuses_a_non_loopback_origin() {
+        let _g = TEST_LOCK.lock().unwrap();
+        let cfg = Arc::new(BrowserConfig::default());
+        let launcher = Arc::new(MockLauncher::new("ws://127.0.0.1:0/fake"));
+        let pool = Arc::new(Pool::new(cfg, launcher, "ws://127.0.0.1:4318".into()));
+        install_test_state(Arc::clone(&pool));
+        let info = pool.acquire(SessionOptions::default()).await.unwrap();
+        let path = format!(
+            "/api/browser/sessions/{}/cdp?token={}",
+            info.id,
+            info.token.as_deref().unwrap()
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app()).await.unwrap() });
+
+        for origin in ["https://evil.example", "null", "file://", "app://gctrl"] {
+            assert_eq!(
+                upgrade_status(addr, &path, Some(origin)).await,
+                403,
+                "{origin}"
+            );
+        }
+        // No Origin (a CDP client) or a loopback one reaches the token check.
+        let bad_token = format!("/api/browser/sessions/{}/cdp?token=wrong", info.id);
+        assert_eq!(upgrade_status(addr, &bad_token, None).await, 401);
+        assert_eq!(
+            upgrade_status(addr, &bad_token, Some("http://localhost:5173")).await,
+            401
+        );
+        assert_eq!(upgrade_status(addr, &path, None).await, 101);
     }
 
     #[tokio::test]

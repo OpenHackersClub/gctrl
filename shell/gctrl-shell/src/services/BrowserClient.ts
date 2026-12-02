@@ -52,8 +52,10 @@ export const SessionInfo = Schema.Struct({
     full: Schema.Boolean,
     maxBytes: Schema.Number,
   }),
+  /** Carries `?token=` only in the create response. */
   cdpEndpoint: Schema.String,
-  token: Schema.String,
+  /** The CDP bearer token; only the create response carries it. */
+  token: Schema.optional(Schema.String),
   droppedFrames: Schema.optional(Schema.Number),
 })
 export type SessionInfo = Schema.Schema.Type<typeof SessionInfo>

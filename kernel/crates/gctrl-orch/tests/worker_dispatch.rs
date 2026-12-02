@@ -59,8 +59,8 @@ fn seed_dispatchable_issue(store: &SqliteStore, issue_id: &str) -> OrchTask {
     let comment = BoardComment {
         id: "c1".into(),
         issue_id: issue_id.into(),
-        author_id: "board".into(),
-        author_name: "Board".into(),
+        author_id: BoardComment::DISPATCH_AUTHOR_ID.into(),
+        author_name: BoardComment::DISPATCH_AUTHOR_ID.into(),
         author_type: "agent".into(),
         body: "## Agent: Engineer\nDo the thing.".into(),
         created_at: now,

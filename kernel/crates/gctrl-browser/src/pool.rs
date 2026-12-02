@@ -36,6 +36,7 @@ struct Chromium {
 }
 
 struct SessionRecord {
+    /// The listed view: no token, and an endpoint without `?token=`.
     info: SessionInfo,
     token: Token,
     chromium_id: String,
@@ -149,10 +150,7 @@ impl Pool {
         let id = SessionId::new();
         let token = mint_token();
         let now = Utc::now();
-        let cdp_endpoint = format!(
-            "{}/api/browser/sessions/{}/cdp?token={}",
-            self.cdp_endpoint_base, id, token.0
-        );
+        let cdp_endpoint = format!("{}/api/browser/sessions/{}/cdp", self.cdp_endpoint_base, id);
 
         let chromium = state
             .chromiums
@@ -168,8 +166,15 @@ impl Pool {
             status: SessionStatus::Active,
             recording: opts.recording.clone(),
             cdp_endpoint,
-            token: token.0.clone(),
+            token: None,
             dropped_frames: 0,
+        };
+        // The caller that created the session is the only one that sees
+        // its token.
+        let created = SessionInfo {
+            cdp_endpoint: format!("{}?token={}", info.cdp_endpoint, token.0),
+            token: Some(token.0.clone()),
+            ..info.clone()
         };
 
         chromium.sessions.push(id.clone());
@@ -177,12 +182,12 @@ impl Pool {
         let tap = chromium.tap.clone();
 
         state.sessions.push(SessionRecord {
-            info: info.clone(),
+            info,
             token,
             chromium_id,
             tap,
         });
-        Ok(info)
+        Ok(created)
     }
 
     pub async fn release(&self, id: &SessionId) -> Result<(), BrowserError> {
@@ -421,16 +426,17 @@ mod tests {
     async fn acquire_creates_session_with_token_and_endpoint() {
         let pool = pool_with_mock();
         let info = pool.acquire(SessionOptions::default()).await.unwrap();
-        assert!(!info.token.is_empty());
+        let token = info.token.as_deref().unwrap();
+        assert!(!token.is_empty());
         assert!(info.cdp_endpoint.contains("/api/browser/sessions/"));
-        assert!(info.cdp_endpoint.contains("token="));
+        assert!(info.cdp_endpoint.ends_with(&format!("/cdp?token={token}")));
         assert_eq!(info.status, SessionStatus::Active);
         assert_eq!(pool.active_count().await, 1);
         assert_eq!(pool.chromium_count().await, 1);
     }
 
     #[tokio::test]
-    async fn list_and_get_round_trip() {
+    async fn list_and_get_round_trip_without_the_token() {
         let pool = pool_with_mock();
         let a = pool.acquire(SessionOptions::default()).await.unwrap();
         let b = pool.acquire(SessionOptions::default()).await.unwrap();
@@ -438,7 +444,14 @@ mod tests {
         assert_eq!(listed.len(), 2);
         let fetched = pool.get(&a.id).await.unwrap();
         assert_eq!(fetched.id, a.id);
-        let _ = b;
+        for info in listed.iter().chain([&fetched]) {
+            assert_eq!(info.token, None);
+            assert!(info.cdp_endpoint.ends_with("/cdp"), "{}", info.cdp_endpoint);
+        }
+        let json = serde_json::to_string(&listed).unwrap();
+        for created in [&a, &b] {
+            assert!(!json.contains(created.token.as_deref().unwrap()));
+        }
     }
 
     #[tokio::test]
@@ -462,14 +475,12 @@ mod tests {
     async fn attach_validates_token() {
         let pool = pool_with_mock();
         let info = pool.acquire(SessionOptions::default()).await.unwrap();
-        let ok = pool.attach(&info.id, &info.token).await;
+        let token = info.token.as_deref().unwrap();
+        let ok = pool.attach(&info.id, token).await;
         assert!(ok.is_ok());
         let bad = pool.attach(&info.id, "wrong-token").await.unwrap_err();
         assert_eq!(bad.kind(), "invalid_token");
-        let unknown = pool
-            .attach(&SessionId::new(), &info.token)
-            .await
-            .unwrap_err();
+        let unknown = pool.attach(&SessionId::new(), token).await.unwrap_err();
         assert_eq!(unknown.kind(), "session_not_found");
     }
 

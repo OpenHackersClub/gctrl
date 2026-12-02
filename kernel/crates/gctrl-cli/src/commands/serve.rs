@@ -265,7 +265,12 @@ pub async fn run(
     tracing::info!("database: {db_path}");
 
     let listener = tokio::net::TcpListener::bind(&addr).await?;
-    let axum_fut = axum::serve(listener, router);
+    // Handlers that must know which local process sent a request (agent
+    // map writes, approvals) read the peer address from ConnectInfo.
+    let axum_fut = axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    );
 
     // Spawn the MITM proxy alongside the receiver if enabled. Both share the
     // same DuckDbStore so traffic rows go through the kernel's single-writer
