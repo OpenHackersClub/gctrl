@@ -804,6 +804,21 @@ fn the_pr_chip_opens_the_pr_in_the_browser(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_pr_chip_with_a_non_web_url_opens_nothing(cx: &mut TestAppContext) {
+    let a = run("codex:a", "api", |r| {
+        r.pr = Some(agents::PrLink {
+            number: 7,
+            url: "file:///etc/passwd".into(),
+            repository: Some("acme/api".into()),
+        })
+    });
+    let (_, window, _) = loaded(cx, vec![a]);
+    click(cx, window, "lane-header-api");
+    click(cx, window, "agent-pr-codex:a");
+    assert_eq!(cx.opened_url(), None);
+}
+
+#[gpui_kit::test]
 fn select_mode_clicks_toggle_cards_and_feed_the_gather_dialog(cx: &mut TestAppContext) {
     let (fake, window, view) = loaded(
         cx,

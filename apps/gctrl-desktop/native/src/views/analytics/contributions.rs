@@ -7,6 +7,7 @@ use crate::kernel::api::analytics::{
     self as api, ContributionQuery, ContributionRow, ContributionType, SessionKind,
 };
 use crate::kernel::{self, KernelError};
+use crate::platform::external_url;
 use crate::ui::{self, hue};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -213,7 +214,7 @@ fn reference(i: usize, row: &ContributionRow, _cx: &mut Context<ContributionsTab
         .child(row.reference())
         .on_click(move |_, _, cx: &mut App| {
             if let Some(url) = &url {
-                cx.open_url(url);
+                external_url::open(url, cx);
             }
         })
         .into_any_element()

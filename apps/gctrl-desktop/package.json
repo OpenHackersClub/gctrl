@@ -4,7 +4,7 @@
   "private": true,
   "description": "Native macOS app for gctrl on GPUI (native/). Bundles the Rust kernel as a sidecar; native/scripts/bundle.sh reads build.appId.",
   "scripts": {
-    "build": "bash native/scripts/bundle.sh",
+    "bundle": "bash native/scripts/bundle.sh",
     "build:icon": "bash scripts/build-icon.sh",
     "test": "cd native && cargo test",
     "lint": "cd native && cargo clippy --all-targets -- -D warnings"

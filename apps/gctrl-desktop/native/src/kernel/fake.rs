@@ -1,6 +1,7 @@
 //! In-memory kernel for tests: canned responses by method and path, and a
 //! log of every request sent.
 
+use super::auth;
 use super::client::{KernelClient, KernelError, KernelResult, Method, Request, StreamBody};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -10,6 +11,8 @@ pub struct FakeKernel {
     routes: Mutex<HashMap<(Method, String), KernelResult<serde_json::Value>>>,
     streams: Mutex<HashMap<String, String>>,
     sent: Mutex<Vec<Request>>,
+    /// The token `GET /api/auth/proof` proves; no proof route when `None`.
+    proves: Mutex<Option<String>>,
 }
 
 impl FakeKernel {
@@ -46,6 +49,14 @@ impl FakeKernel {
         self
     }
 
+    /// Answer `GET /api/auth/proof?nonce=…` with the proof for `token`.
+    /// Without this the route is missing (HTTP 404), like a kernel that
+    /// predates the token.
+    pub fn prove_with(&self, token: &str) -> &Self {
+        *self.proves.lock().unwrap() = Some(token.to_string());
+        self
+    }
+
     /// Serve `text` (raw SSE) for a stream path.
     pub fn on_stream(&self, path: &str, text: &str) -> &Self {
         self.streams
@@ -72,6 +83,15 @@ impl FakeKernel {
 impl KernelClient for FakeKernel {
     fn send(&self, req: Request) -> KernelResult<serde_json::Value> {
         self.sent.lock().unwrap().push(req.clone());
+        let nonce = req
+            .path
+            .strip_prefix(auth::PROOF_PATH)
+            .and_then(|q| q.strip_prefix("?nonce="));
+        if let (Method::Get, Some(nonce), Some(token)) =
+            (req.method, nonce, self.proves.lock().unwrap().as_deref())
+        {
+            return Ok(serde_json::json!({ "proof": auth::proof(token, nonce) }));
+        }
         self.routes
             .lock()
             .unwrap()

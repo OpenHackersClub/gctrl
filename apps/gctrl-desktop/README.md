@@ -59,7 +59,7 @@ pnpm --filter gctrl-desktop lint     # cd native && cargo clippy --all-targets -
 ## Bundle
 
 ```sh
-pnpm --filter gctrl-desktop build                           # bash native/scripts/bundle.sh (universal2)
+pnpm --filter gctrl-desktop bundle                          # bash native/scripts/bundle.sh (universal2)
 bash apps/gctrl-desktop/native/scripts/bundle.sh --arch native   # host architecture only, faster
 ```
 

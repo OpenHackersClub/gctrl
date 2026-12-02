@@ -11,7 +11,7 @@ The rest of `apps/gctrl-desktop/` supports the crate:
 
 | Path | Holds |
 | --- | --- |
-| `package.json` | `build.appId` and `build.productName`, which `bundle.sh` reads; pnpm scripts `build` (`bundle.sh`), `test` (`cargo test`) and `lint` (`cargo clippy`, warnings denied) |
+| `package.json` | `build.appId` and `build.productName`, which `bundle.sh` reads; pnpm scripts `bundle` (`bundle.sh`; named so the workspace `build` target does not compile the release app), `test` (`cargo test`) and `lint` (`cargo clippy`, warnings denied) |
 | `build/icon.png`, `build/icon.icns` | The app icon; `bundle.sh` copies the `.icns` into the bundle |
 | `scripts/build-icon.sh` | Regenerates `icon.icns` from `icon.png` with `sips` and `iconutil` |
 | `bench/ui-runtime/` | The UI-runtime benchmark harness ([§ Performance Budgets](#performance-budgets)) |
@@ -58,12 +58,13 @@ apps/gctrl-desktop/native/
 | `gpui-kit` | `=0.12.0` | GPUI (`gpui-pre` 0.3.15), `gpui-component` 0.12 and the Lucide icon assets, pinned together. Components: input, textarea, table, virtual list, select, dialog, sheet, popover, tabs, scroll, Markdown text view, chart, theme, notifications. The app does not depend on crates.io `gpui` 0.2.2. |
 | `tray-icon` | `0.27` | NSStatusItem; GPUI has no status-item API |
 | `muda` | `0.22` | The status item's NSMenu and its click events |
-| `ureq` | `3` | Blocking HTTP and SSE reads on the GPUI background executor; no Tokio runtime |
+| `ureq` | `3` | Blocking HTTP and SSE reads on the GPUI background executor; no Tokio runtime. The `rustls` feature with the bundled Mozilla roots serves the HTTPS update feed |
 | `serde`, `serde_json` | `1` | Wire types |
 | `objc2-service-management` | `0.3` | `SMAppService` Login Item |
 | `objc2-io-kit`, `objc2-core-foundation` | `0.3` | `IOPMAssertionCreateWithName` power fallback |
 | `png` | `0.18` | Decodes the status-item icon |
 | `sha2` | `0.10` | Checks update downloads |
+| `hmac`, `getrandom` | `0.12`, `0.3` | Kernel token proof: HMAC-SHA256 check and the random nonce |
 | `regex`, `chrono`, `futures`, `libc`, `log` | — | Route and URL patterns, timestamps, channels, signals, logging |
 
 `gpui-pre` 0.3.15 provides `set_activation_policy`, `show_system_notification`, `set_menus`, `set_dock_menu`, `on_open_urls`, `on_reopen`, `prompt_for_paths`, `QuitMode::Explicit` and AccessKit integration. `gpui-kit` moves GPUI, `gpui-base`, `gpui-component` and the assets together, so an upgrade is one version bump in one PR.
@@ -91,8 +92,13 @@ sequenceDiagram
   S->>V: open window at route
   S->>P: start
   P->>K: GET /health (1 s timeout)
-  alt kernel answers
+  P->>K: GET /api/auth/proof?nonce=<hex>, no token (1 s timeout)
+  alt answers with a valid proof
     P-->>S: external kernel, do not spawn
+  else answers without a valid proof
+    rect rgba(220,38,38,0.15)
+      P-->>S: port held by another process, do not spawn, probe again on the backoff schedule
+    end
   else no answer
     P->>K: spawn Contents/Resources/kernel/gctrl-kernel
     rect rgba(217,119,6,0.15)
@@ -112,8 +118,9 @@ sequenceDiagram
 2. The kernel binds `127.0.0.1` only, never `0.0.0.0`, so the bundled kernel is not reachable from the network.
 3. The sidecar's `PATH` gains the Homebrew and user bin directories, because a LaunchServices launch omits them and the kernel's drivers run `gh`, `git` and `wrangler`.
 4. Kernel output goes to `~/Library/Logs/gctrl/desktop-kernel.log`.
-5. Before every respawn the supervisor probes `/health` again, so a kernel started in the meantime (for example `gctrld serve` from a terminal) wins and the bundled one stays down. A run that lasts 60 s resets the backoff schedule.
-6. Views never spawn the kernel and never know where its binary is; all kernel access is HTTP.
+5. The probe sends `GET /health`, then `GET /api/auth/proof` without the token ([§ Kernel Client](#kernel-client) rule 8), each with a 1 s timeout. If nothing answers, the supervisor spawns the bundled kernel. If the process on the port proves it holds the token, the supervisor uses it and spawns nothing. If any other process answers, including a kernel without the proof route, the supervisor must not spawn a second kernel on the port: it logs the error, stays in the `Foreign` state and probes again on the backoff schedule.
+6. Before every respawn the supervisor probes again, so a kernel started in the meantime (for example `gctrld serve` from a terminal) wins and the bundled one stays down. A run that lasts 60 s resets the backoff schedule.
+7. Views never spawn the kernel and never know where its binary is; all kernel access is HTTP.
 
 ## Kernel Client
 
@@ -124,6 +131,10 @@ sequenceDiagram
 5. If a request fails, the view keeps its last good data and shows a toast for 4 s with the kernel's error text, with any `NNN: ` status prefix removed.
 6. `GET /api/sessions/stream` and `GET /api/sessions/{id}/stream` are read as SSE. On disconnect the reader reconnects after 1 s with `Last-Event-ID`. On a `replay_gap` event the view refetches its list.
 7. Polling stops while no window shows the view, and restarts on the next show.
+8. Every request carries `Authorization: Bearer <token>`, SSE streams included, except `GET /health` and `GET /api/auth/proof`. The token is `GCTRL_API_TOKEN` when set and not blank, otherwise the trimmed contents of `api-token` in the kernel's data directory (`~/Library/Application Support/gctrl/`). The app reads the token and never writes it; a kernel the app spawns creates the file and inherits `GCTRL_API_TOKEN` from the app's environment.
+9. The client must not send the token until the process on the port proves it holds the same token. It sends `GET /api/auth/proof?nonce=<32 hex characters from the OS random source>` without the token and compares the answer's `proof` with HMAC-SHA256 (key: the token's ASCII text, message: the nonce) in constant time. If the proof route answers anything but a matching proof, or no token is available, every request fails with the error "not the gctrl kernel: <reason>" and the token is not sent.
+10. A verified proof holds until a request fails without an answer or answers `401`; the next request proves the kernel again. Every SSE stream open proves the kernel again, because a reconnect may reach a different process.
+11. The client follows no redirects, so the token never leaves the kernel's origin.
 
 ## Routes
 
@@ -177,21 +188,31 @@ Text entry (issue title and body, comments, filters, Space names) uses the `gpui
 
 `platform/url_scheme.rs` holds the allowlist as regular expressions, and its tests cover each accepted and rejected shape. Rejected shapes: a query string, a fragment, NUL, CR or LF, more than 512 bytes, or any path not in the allowlist. Focus URLs `POST /api/comm/focus`; inbox URLs open `/agents`.
 
+### External links
+
+`platform/external_url.rs` opens every link a view shows from kernel data: PR, issue and report links, GitHub issue links and contribution references. A view must not call `open_url` directly.
+
+1. A `https://` URL with a host opens in the default browser.
+2. A `http://` URL opens only if its host is `localhost`, `127.0.0.1` or `[::1]`, with an optional port and no user info.
+3. The helper refuses every other URL, including `file:`, `smb:`, `afp:`, `javascript:`, `data:` and app schemes, and any URL with whitespace, a control character or a backslash. A refused link opens nothing, and the app logs a warning. A report link that the helper refuses renders as plain text.
+
 ### Login Item and vault
 
 The app keeps its own state in `~/Library/Application Support/gctrl-desktop/`, the directory every gctrl desktop build has used, so an upgrade finds the operator's choices. The kernel's data stays in `~/Library/Application Support/gctrl/`.
 
 1. On first launch from `/Applications` or `~/Applications`, the app registers itself with `SMAppService.mainApp` and writes the marker file `login-item-registered` to its state directory. If the marker exists, the app must not register again. A bundle anywhere else, such as a build in `dist/`, never registers.
-2. The vault matters only when the app spawns the bundled kernel. It is `GCTRL_BOARD_DIR` when set; otherwise the stored path in `vault-config.json` in the state directory; otherwise the result of a folder picker, stored for the next launch. The file holds `{"vaultPath": "<dir>", "configuredAt": "<RFC 3339 time>"}`; the shape stays fixed, so an upgrade keeps the stored choice. When another kernel answers `/health`, no picker appears.
+2. The vault matters only when the app spawns the bundled kernel. It is `GCTRL_BOARD_DIR` when set; otherwise the stored path in `vault-config.json` in the state directory; otherwise the result of a folder picker, stored for the next launch. The file holds `{"vaultPath": "<dir>", "configuredAt": "<RFC 3339 time>"}`; the shape stays fixed, so an upgrade keeps the stored choice. When a kernel on the port proves it holds the token, no picker appears.
 
 ### Updates
 
 Updates come from a feed of signed `.zip` releases. Sparkle 2 is not used: it adds an Objective-C framework and its own update UI, and the feed needs only `codesign` checks.
 
-1. A packaged build reads `https://updates.gctrl.dev/mac/latest.json` (`{version, url, sha256}`) at launch and every 4 h. Dev builds and `GCTRL_UPDATES=0` never check.
-2. A higher `major.minor.patch` is downloaded over HTTPS, its SHA-256 compared with the feed's, and the zip extracted with `ditto`.
-3. The extracted bundle must pass `codesign --verify --deep --strict` and satisfy the running app's designated requirement, so only a bundle from the same Developer ID installs. An ad-hoc signed app has no stable requirement and installs no updates.
-4. The verified bundle replaces the installed one after the app quits.
+1. A packaged build reads `https://updates.gctrl.dev/mac/latest.json` (`{version, url, sha256}`) at launch and every 4 h, over HTTPS only. A packaged build runs from a `.app` bundle whose signature has a designated requirement other than its own cdhash, that is, a Developer ID signature. A bare binary, an unsigned or ad-hoc signed bundle, and `GCTRL_UPDATES=0` never check.
+2. The feed's `version` must match `^[0-9]+\.[0-9]+\.[0-9]+$`. Any other value fails the check before any download. A version not higher than the running `major.minor.patch` is ignored.
+3. The release `url` must be HTTPS. The download's SHA-256 must equal the feed's `sha256`.
+4. The zip is written to and extracted with `ditto` in `~/Library/Caches/gctrl/update/`. The app deletes that directory, or a symlink or file in its place without following it, and creates it again with mode 0700 before each download. No path the updater creates or deletes contains feed data. The staged bundle is `update/gctrl.app`.
+5. The staged bundle's `CFBundleShortVersionString` must equal the feed's `version` and be higher than the running version, so a downgrade or a reinstall of the running version never stages. The bundle must then pass `codesign --verify --deep --strict` and satisfy the running app's designated requirement, so only a bundle from the same Developer ID stages.
+6. At quit, the app runs the checks of rule 5 again, immediately before it hands the move to a shell that waits for the app to exit. If a check fails, the installed bundle stays and the app logs the reason.
 
 The feed is a Cloudflare R2 bucket served at `https://updates.gctrl.dev/mac/`:
 
@@ -265,7 +286,8 @@ A kernel signed with a different identity than the bundle, or not signed at all,
 
 | Layer | Tool | Covers |
 | --- | --- | --- |
-| Pure logic | `cargo test` | Route parser (the cases of the SPA's `useRoute.test.ts`), URL allowlist, status-item menu builder, sidecar backoff schedule, lane and column rules (the cases of the SPA's `agent-lanes` tests) |
+| Pure logic | `cargo test` | Route parser (the cases of the SPA's `useRoute.test.ts`), URL allowlist, external-link rule, status-item menu builder, sidecar backoff schedule and probe outcomes, token proof (valid, wrong, missing route), updater version, staging and downgrade rules, lane and column rules (the cases of the SPA's `agent-lanes` tests) |
+| Transport | `cargo test` with a loopback stub server | The bearer token reaches requests and SSE streams only after a valid proof; a wrong or missing proof sends no token |
 | Views | `#[gpui::test]` with `TestAppContext` and `FakeKernel` | Each view's empty, loaded and error states; drag and drop; dialogs; toasts |
 | Contract | `cargo test --test contract` | Wire types deserialize recorded responses from a kernel built at the same commit |
 | Performance | `apps/gctrl-desktop/bench/ui-runtime/` | The budgets below |

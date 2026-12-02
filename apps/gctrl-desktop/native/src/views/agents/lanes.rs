@@ -6,6 +6,7 @@ use crate::kernel::KernelError;
 use crate::kernel::api::agents::{
     AgentRun, GatherResult, InboxMessage, LiveStatus, MapHandoff, OpenResult, RunState, SessionMap,
 };
+use crate::platform::external_url;
 use crate::ui::time;
 use chrono::{DateTime, Utc};
 use std::cmp::Ordering;
@@ -111,10 +112,6 @@ fn millis(iso: &str) -> i64 {
     time::parse(iso).map_or(0, |t| t.timestamp_millis())
 }
 
-fn is_web_url(url: &str) -> bool {
-    url.starts_with("https://") || url.starts_with("http://")
-}
-
 /// Report state shown beside its slug.
 pub fn report_state(done: bool, unanswered: Option<u32>) -> String {
     match unanswered {
@@ -171,7 +168,7 @@ pub fn lane_links<'a>(runs: impl IntoIterator<Item = &'a AgentRun>) -> Vec<LaneL
                 label: rep.slug.clone(),
                 title: None,
                 state: Some(report_state(rep.done, rep.unanswered)),
-                url: rep.url.clone().filter(|u| is_web_url(u)),
+                url: rep.url.clone().filter(|u| external_url::allowed(u)),
                 at: links.at.clone(),
             });
         }

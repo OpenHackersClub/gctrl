@@ -50,7 +50,7 @@ Invariants:
 1. The app must reach kernel state only through the kernel HTTP API. It must not open DuckDB or SQLite files, and it must not link any crate under `kernel/`.
 2. The app must not call external services (GitHub, Linear, model providers). The kernel drivers own those calls.
 3. The app must not implement a capability that a kernel driver owns. Focus, resume, gather, Space switching and prevent-sleep are kernel routes; the app calls them.
-4. If a kernel answers `GET /health` on `127.0.0.1:4318` within 1 s at launch, the app must use it and must not spawn the bundled kernel.
+4. If a kernel on `127.0.0.1:4318` answers within 1 s at launch and proves it holds the API token, the app must use it and must not spawn the bundled kernel. If a process answers without that proof, the app must not send it the token and must not spawn a second kernel on the port; requests fail with a kernel error until the port is free ([desktop-gpui.md § Kernel Client](../../implementation/apps/desktop-gpui.md#kernel-client)).
 5. Local features must work with no network connection. Only the update check uses the network, and launch never waits for it.
 6. The desktop app is a deployment target, not an application layer. It adds no `desktop_*` tables and no `/api/desktop/*` routes.
 7. The app must launch and be fully usable without a login. Cloud sync and external drivers stay opt-in, configured as in CLI mode.
@@ -69,7 +69,7 @@ Invariants:
 | Process | Runs | Lifetime |
 | --- | --- | --- |
 | App (`gctrl`) | GPUI on the main thread; HTTP and SSE reads on the GPUI background executor | From launch until Quit. Closing the last window keeps the app running in the menu bar. |
-| Kernel (`gctrl-kernel`) | Bundled at `Contents/Resources/kernel/gctrl-kernel` | Spawned only when no kernel answers `/health`; stopped on Quit |
+| Kernel (`gctrl-kernel`) | Bundled at `Contents/Resources/kernel/gctrl-kernel` | Spawned only when nothing answers on the port; stopped on Quit |
 
 The app is one process and starts no helper processes; the sidecar is the only other process, and only when the app spawns it.
 
