@@ -1,9 +1,10 @@
 ---
+import { env } from "cloudflare:workers"
 import Shell from "../../layouts/Shell.astro"
 import { listSuggestions } from "../../lib/events.ts"
 import { escapeHtml } from "../../lib/markdown.ts"
 
-const suggestions = await listSuggestions(Astro.locals.runtime.env.VAULT)
+const suggestions = await listSuggestions(env.VAULT)
 const tentative = suggestions.filter((s) => s.status === "tentative")
 const flash = Astro.url.searchParams.get("msg") ?? null
 Astro.response.headers.set("Cache-Control", "no-store")
