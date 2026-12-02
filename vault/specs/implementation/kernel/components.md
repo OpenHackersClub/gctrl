@@ -9,7 +9,7 @@ The kernel also includes a minimal Rust binary (`gctrl-daemon`) for starting the
 | Crate | Responsibility | Key Dependencies |
 |-------|---------------|-----------------|
 | `gctrl-core` | Types, errors, config, port traits | `thiserror`, `serde`, `chrono` |
-| `gctrl-storage` | DuckDB embedded storage, schema migrations | `duckdb` (bundled), `gctrl-core` |
+| `gctrl-storage` | DuckDB embedded storage, schema migrations | `duckdb` (bundled, with the `json` and `parquet` extensions compiled in; connections never download or autoload extensions), `gctrl-core` |
 | `gctrl-otel` | OTel receiver, OTLP JSON ingestion, HTTP API | `axum`, `tokio`, `gctrl-core`, `gctrl-storage` |
 | `gctrl-guardrails` | Policy engine (cost limits, loop detection) | `gctrl-core`, `gctrl-storage` |
 | `gctrl-context` | Context manager (DuckDB metadata + filesystem content) | `duckdb`, `sha2`, `dirs`, `gctrl-core` |

@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::Mutex;
 
-use duckdb::{params, Connection};
+use duckdb::{params, Config, Connection};
 use gctrl_core::{
     AgentAnalytics, AlertEvent, AlertRule, Analytics, CreatedBy, DailyAggregate, GctlError,
     InboxAction, InboxActionFilter, InboxMessage, InboxMessageFilter, InboxThread, ModelAnalytics,
@@ -11,6 +11,15 @@ use gctrl_core::{
 };
 
 use crate::schema;
+
+/// DuckDB never downloads or loads extensions at runtime. The extensions the
+/// kernel uses (`json`, `parquet`) are compiled in; anything else fails the
+/// query instead of fetching native code from the network.
+fn extension_free_config() -> duckdb::Result<Config> {
+    Config::default()
+        .enable_autoload_extension(false)?
+        .with("autoinstall_known_extensions", "false")
+}
 
 pub struct DuckDbStore {
     conn: Mutex<Connection>,
@@ -109,14 +118,15 @@ impl DuckDbStore {
     /// Open (or create) a DuckDB database at the given path.
     /// Pass `:memory:` for an in-memory database (useful for tests).
     pub fn open(path: &str) -> Result<Self> {
+        let config = extension_free_config().map_err(|e| GctlError::Storage(e.to_string()))?;
         let conn = if path == ":memory:" {
-            Connection::open_in_memory()
+            Connection::open_in_memory_with_flags(config)
         } else {
             if let Some(parent) = Path::new(path).parent() {
                 std::fs::create_dir_all(parent)
                     .map_err(|e| GctlError::Storage(format!("create dir: {e}")))?;
             }
-            Connection::open(path)
+            Connection::open_with_flags(path, config)
         }
         .map_err(|e| GctlError::Storage(e.to_string()))?;
 
@@ -2897,6 +2907,38 @@ mod tests {
 
     fn test_store() -> DuckDbStore {
         DuckDbStore::open(":memory:").unwrap()
+    }
+
+    #[test]
+    fn json_and_parquet_work_without_loading_extensions() {
+        let conn = Connection::open_in_memory_with_flags(extension_free_config().unwrap()).unwrap();
+        let a: i64 = conn
+            .query_row(r#"SELECT ('{"a": 7}'::JSON ->> 'a')::BIGINT"#, [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(a, 7);
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.parquet");
+        let path = path.to_str().unwrap();
+        conn.execute("COPY (SELECT 1 AS id) TO ? (FORMAT PARQUET)", params![path])
+            .unwrap();
+        let n: i64 = conn
+            .query_row("SELECT count(*) FROM read_parquet(?)", params![path], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(n, 1);
+
+        let autoload: String = conn
+            .query_row(
+                "SELECT current_setting('autoload_known_extensions')::VARCHAR",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(autoload, "false");
     }
 
     fn make_session(id: &str) -> Session {

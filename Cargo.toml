@@ -56,8 +56,9 @@ toml = "0.8"
 # Time
 chrono = { version = "0.4", features = ["serde"] }
 
-# Storage
-duckdb = { version = "1.2", features = ["bundled"] }
+# Storage. `json` and `parquet` are compiled in: the kernel ships with the
+# hardened runtime, which refuses to load DuckDB's downloaded extensions.
+duckdb = { version = "1.2", features = ["bundled", "json", "parquet"] }
 
 # Error handling
 thiserror = "2"
