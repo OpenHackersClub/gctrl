@@ -27,6 +27,9 @@ wrangler.deploy.toml
 apps/gctrl-desktop/out/
 apps/gctrl-desktop/release/
 apps/gctrl-desktop/resources/
+# Wrangler local vars and secrets
+.dev.vars
+.dev.vars.*
 
 # dotenvx — encrypted .env is safe to commit, plaintext and keys are not
 .env

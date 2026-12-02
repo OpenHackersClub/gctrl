@@ -5,8 +5,11 @@
  * the dual-path sync implementation (spec/sync-sqlite-d1 #15) is observable
  * via the deployed Worker API.
  *
- * Run against the deployed Worker:
- *   DEPLOY_URL=https://gctrl-board.debuggingfuturecors.workers.dev pnpm vitest run test/sync-d1.test.ts
+ * Run against a deployed Worker (skipped when DEPLOY_URL is unset):
+ *   DEPLOY_URL=https://<worker-host> pnpm vitest run test/sync-d1.test.ts
+ *
+ * Behind Cloudflare Access, also set CF_ACCESS_CLIENT_ID and
+ * CF_ACCESS_CLIENT_SECRET to an Access service token for the application.
  *
  * What we test:
  *   1. GET /api/sync/status — shape, types, non-negative counts
@@ -18,18 +21,24 @@
 
 import { describe, it, expect, beforeAll } from "vitest"
 
-const BASE_URL =
-  process.env.DEPLOY_URL ?? "https://gctrl-board.debuggingfuturecors.workers.dev"
+const BASE_URL = (process.env.DEPLOY_URL ?? "").replace(/\/+$/, "")
+const describeSync = BASE_URL ? describe : describe.skip
 
-const shouldRun = !!process.env.DEPLOY_URL || !!process.env.RUN_DEPLOY_TESTS
-const describeSync = shouldRun ? describe : describe.skip
+// Cloudflare Access service-token headers, when configured.
+const ACCESS_HEADERS: Record<string, string> =
+  process.env.CF_ACCESS_CLIENT_ID && process.env.CF_ACCESS_CLIENT_SECRET
+    ? {
+        "CF-Access-Client-Id": process.env.CF_ACCESS_CLIENT_ID,
+        "CF-Access-Client-Secret": process.env.CF_ACCESS_CLIENT_SECRET,
+      }
+    : {}
 
 // ── Helpers ──
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE_URL}${path}`, {
     ...init,
-    headers: { "Content-Type": "application/json", ...init?.headers },
+    headers: { ...ACCESS_HEADERS, "Content-Type": "application/json", ...init?.headers },
   })
   if (!res.ok) {
     const text = await res.text()
@@ -74,7 +83,7 @@ describeSync("D1 Sync Schema (deploy)", () => {
 
   describe("GET /api/sync/status", () => {
     it("returns 200 with correct shape", async () => {
-      const res = await fetch(`${BASE_URL}/api/sync/status`)
+      const res = await fetch(`${BASE_URL}/api/sync/status`, { headers: ACCESS_HEADERS })
       expect(res.status).toBe(200)
       expect(res.headers.get("content-type")).toContain("application/json")
     })

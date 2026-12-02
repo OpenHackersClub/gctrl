@@ -1,8 +1,11 @@
 /**
  * Deployment smoke tests for gctrl-board Cloudflare Worker.
  *
- * Run against a deployed Worker URL:
- *   DEPLOY_URL=https://gctrl-board.debuggingfuturecors.workers.dev pnpm vitest run tests/deploy-smoke.test.ts
+ * Run against a deployed Worker URL (skipped when DEPLOY_URL is unset):
+ *   DEPLOY_URL=https://<worker-host> pnpm vitest run test/deploy-smoke.test.ts
+ *
+ * Behind Cloudflare Access, also set CF_ACCESS_CLIENT_ID and
+ * CF_ACCESS_CLIENT_SECRET to an Access service token for the application.
  *
  * Tests verify:
  *   1. Static asset serving (HTML, JS, CSS)
@@ -14,11 +17,20 @@
 
 import { describe, it, expect, beforeAll } from "vitest"
 
-const BASE_URL = process.env.DEPLOY_URL ?? "https://gctrl-board.debuggingfuturecors.workers.dev"
+const BASE_URL = (process.env.DEPLOY_URL ?? "").replace(/\/+$/, "")
+const describeDeployment = BASE_URL ? describe : describe.skip
 
-// Skip all tests if no DEPLOY_URL and not explicitly opted in
-const shouldRun = !!process.env.DEPLOY_URL || !!process.env.RUN_DEPLOY_TESTS
-const describeDeployment = shouldRun ? describe : describe.skip
+// Cloudflare Access service-token headers, when configured.
+const ACCESS_HEADERS: Record<string, string> =
+  process.env.CF_ACCESS_CLIENT_ID && process.env.CF_ACCESS_CLIENT_SECRET
+    ? {
+        "CF-Access-Client-Id": process.env.CF_ACCESS_CLIENT_ID,
+        "CF-Access-Client-Secret": process.env.CF_ACCESS_CLIENT_SECRET,
+      }
+    : {}
+
+const deployFetch = (url: string, init: RequestInit = {}): Promise<Response> =>
+  fetch(url, { ...init, headers: { ...ACCESS_HEADERS, ...(init.headers as Record<string, string>) } })
 
 describeDeployment("Deployment Smoke Tests", () => {
   let indexHtml: string
@@ -26,7 +38,7 @@ describeDeployment("Deployment Smoke Tests", () => {
   let cssAssetPath: string
 
   beforeAll(async () => {
-    const res = await fetch(BASE_URL)
+    const res = await deployFetch(BASE_URL)
     indexHtml = await res.text()
     // Extract asset paths from HTML
     const jsMatch = indexHtml.match(/src="(\/assets\/[^"]+\.js)"/)
@@ -39,7 +51,7 @@ describeDeployment("Deployment Smoke Tests", () => {
 
   describe("Static Assets", () => {
     it("serves index.html at root", async () => {
-      const res = await fetch(BASE_URL)
+      const res = await deployFetch(BASE_URL)
       expect(res.status).toBe(200)
       expect(res.headers.get("content-type")).toContain("text/html")
       const body = await res.text()
@@ -50,7 +62,7 @@ describeDeployment("Deployment Smoke Tests", () => {
 
     it("serves JS bundle with correct content-type", async () => {
       expect(jsAssetPath).toBeTruthy()
-      const res = await fetch(`${BASE_URL}${jsAssetPath}`)
+      const res = await deployFetch(`${BASE_URL}${jsAssetPath}`)
       expect(res.status).toBe(200)
       expect(res.headers.get("content-type")).toContain("javascript")
       const body = await res.text()
@@ -59,7 +71,7 @@ describeDeployment("Deployment Smoke Tests", () => {
 
     it("serves CSS bundle with correct content-type", async () => {
       expect(cssAssetPath).toBeTruthy()
-      const res = await fetch(`${BASE_URL}${cssAssetPath}`)
+      const res = await deployFetch(`${BASE_URL}${cssAssetPath}`)
       expect(res.status).toBe(200)
       expect(res.headers.get("content-type")).toContain("css")
       const body = await res.text()
@@ -67,7 +79,7 @@ describeDeployment("Deployment Smoke Tests", () => {
     })
 
     it("returns 404 for nonexistent static files", async () => {
-      const res = await fetch(`${BASE_URL}/assets/does-not-exist-abc123.js`)
+      const res = await deployFetch(`${BASE_URL}/assets/does-not-exist-abc123.js`)
       expect(res.status).toBe(404)
     })
   })
@@ -76,7 +88,7 @@ describeDeployment("Deployment Smoke Tests", () => {
 
   describe("SPA Routing", () => {
     it("serves index.html for /projects/:key", async () => {
-      const res = await fetch(`${BASE_URL}/projects/BOARD`)
+      const res = await deployFetch(`${BASE_URL}/projects/BOARD`)
       expect(res.status).toBe(200)
       expect(res.headers.get("content-type")).toContain("text/html")
       const body = await res.text()
@@ -85,7 +97,7 @@ describeDeployment("Deployment Smoke Tests", () => {
     })
 
     it("serves index.html for /inbox", async () => {
-      const res = await fetch(`${BASE_URL}/inbox`)
+      const res = await deployFetch(`${BASE_URL}/inbox`)
       expect(res.status).toBe(200)
       expect(res.headers.get("content-type")).toContain("text/html")
       const body = await res.text()
@@ -93,14 +105,14 @@ describeDeployment("Deployment Smoke Tests", () => {
     })
 
     it("serves index.html for /inbox/:threadId", async () => {
-      const res = await fetch(`${BASE_URL}/inbox/thread-123`)
+      const res = await deployFetch(`${BASE_URL}/inbox/thread-123`)
       expect(res.status).toBe(200)
       const body = await res.text()
       expect(body).toContain("gctrl board")
     })
 
     it("serves index.html for arbitrary deep paths", async () => {
-      const res = await fetch(`${BASE_URL}/some/deep/path`)
+      const res = await deployFetch(`${BASE_URL}/some/deep/path`)
       expect(res.status).toBe(200)
       const body = await res.text()
       expect(body).toContain("gctrl board")
@@ -111,7 +123,7 @@ describeDeployment("Deployment Smoke Tests", () => {
 
   describe("API Routes", () => {
     it("GET /api/board/projects returns JSON array", async () => {
-      const res = await fetch(`${BASE_URL}/api/board/projects`)
+      const res = await deployFetch(`${BASE_URL}/api/board/projects`)
       // May return 200 with [] (empty) or SPA fallback — either is acceptable at this stage
       if (res.status === 200) {
         const ct = res.headers.get("content-type") ?? ""
@@ -125,7 +137,7 @@ describeDeployment("Deployment Smoke Tests", () => {
     })
 
     it("GET /api/board/issues returns JSON array", async () => {
-      const res = await fetch(`${BASE_URL}/api/board/issues`)
+      const res = await deployFetch(`${BASE_URL}/api/board/issues`)
       if (res.status === 200) {
         const ct = res.headers.get("content-type") ?? ""
         if (ct.includes("application/json")) {
@@ -137,7 +149,7 @@ describeDeployment("Deployment Smoke Tests", () => {
     })
 
     it("GET /api/inbox/stats returns JSON", async () => {
-      const res = await fetch(`${BASE_URL}/api/inbox/stats`)
+      const res = await deployFetch(`${BASE_URL}/api/inbox/stats`)
       if (res.status === 200) {
         const ct = res.headers.get("content-type") ?? ""
         if (ct.includes("application/json")) {
@@ -153,20 +165,20 @@ describeDeployment("Deployment Smoke Tests", () => {
 
   describe("Response Headers", () => {
     it("sets Cloudflare headers", async () => {
-      const res = await fetch(BASE_URL)
+      const res = await deployFetch(BASE_URL)
       expect(res.headers.get("server")).toBe("cloudflare")
       expect(res.headers.get("cf-ray")).toBeTruthy()
     })
 
     it("sets cache headers on HTML", async () => {
-      const res = await fetch(BASE_URL)
+      const res = await deployFetch(BASE_URL)
       const cc = res.headers.get("cache-control") ?? ""
       // HTML should not be aggressively cached
       expect(cc).toContain("must-revalidate")
     })
 
     it("sets ETag on static assets", async () => {
-      const res = await fetch(BASE_URL)
+      const res = await deployFetch(BASE_URL)
       expect(res.headers.get("etag")).toBeTruthy()
     })
   })
@@ -175,21 +187,20 @@ describeDeployment("Deployment Smoke Tests", () => {
 
   describe("Error Handling", () => {
     it("handles HEAD requests", async () => {
-      const res = await fetch(BASE_URL, { method: "HEAD" })
+      const res = await deployFetch(BASE_URL, { method: "HEAD" })
       expect(res.status).toBe(200)
       expect(res.headers.get("content-type")).toContain("text/html")
     })
 
-    it("handles OPTIONS requests (CORS preflight)", async () => {
-      const res = await fetch(`${BASE_URL}/api/board/projects`, {
+    it("grants no cross-origin access on a CORS preflight", async () => {
+      const res = await deployFetch(`${BASE_URL}/api/board/projects`, {
         method: "OPTIONS",
         headers: {
           "Origin": "https://example.com",
           "Access-Control-Request-Method": "POST",
         },
       })
-      // Either CORS headers or method-not-allowed — both acceptable
-      expect([200, 204, 404, 405].includes(res.status)).toBe(true)
+      expect(res.headers.get("access-control-allow-origin")).toBeNull()
     })
   })
 })

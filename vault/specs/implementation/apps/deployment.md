@@ -2,20 +2,38 @@
 
 ## Overview
 
-gctrl-board deploys to **Cloudflare Workers** as a unified origin: a single Worker serves both the API (`/api/*`) and the static SPA frontend. Persistence uses **Cloudflare D1** (SQLite at the edge).
+gctrl-board deploys to **Cloudflare Workers** as a unified origin: a single Worker serves both the API (`/api/*`) and the static SPA frontend. Persistence uses **Cloudflare D1** (SQLite at the edge). Every `/api/*` request carries a Cloudflare Access JWT that the Worker verifies before it reads or writes anything; the Worker reaches the kernel only for an allowlist of reads, with the kernel's bearer token.
 
 ```mermaid
-graph TD
-    subgraph Cloudflare["Cloudflare Edge"]
-        Worker["Worker (src/worker.ts)"]
-        D1["D1 Database (SQLite)"]
-        Assets["Static Assets (dist-web/)"]
+flowchart LR
+    browser([Browser])
+    subgraph cf["Cloudflare · deploying account"]
+        access[Cloudflare Access]
+        subgraph wk["gctrl-board Worker"]
+            worker["Worker (src/worker.ts)"]
+        end
+        d1[(D1 Database)]
+        assets[(Static Assets dist-web/)]
     end
-
-    Browser["Browser"] -->|"GET /"| Worker
-    Browser -->|"GET /api/board/*"| Worker
-    Worker -->|"SQL"| D1
-    Worker -->|"fetch ASSETS binding"| Assets
+    subgraph op["Operator machine or tunnel"]
+        kernel[Kernel HTTP API]
+    end
+    browser -->|HTTPS + Access login| access
+    access -->|request + Cf-Access-Jwt-Assertion| worker
+    worker -->|board SQL| d1
+    worker -->|ASSETS binding| assets
+    worker -->|allowlisted reads + Bearer token| kernel
+    classDef accent fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    classDef store fill:#f3e8ff,stroke:#9333ea,color:#581c87
+    classDef warn fill:#fef3c7,stroke:#d97706,color:#78350f
+    classDef muted fill:#f3f4f6,stroke:#9ca3af,color:#374151
+    class worker accent
+    class d1,assets store
+    class access warn
+    class kernel muted
+    style cf fill:#eff6ff,stroke:#93c5fd
+    style wk fill:#f8fafc,stroke:#cbd5e1
+    style op fill:#f0fdf4,stroke:#86efac
 ```
 
 ## Architecture: Two Runtimes
@@ -25,17 +43,60 @@ gctrl-board has two distinct runtime modes that share the same domain model:
 | Mode | Runtime | Storage | API Access |
 |------|---------|---------|------------|
 | **Local dev** | Vite dev server + Rust kernel daemon | DuckDB (via kernel HTTP API on `:4318`) | Vite proxy `/api` → kernel |
-| **Cloud deploy** | Cloudflare Worker | D1 (SQLite, via Worker binding) | Worker routes `/api/*` directly |
+| **Cloud deploy** | Cloudflare Worker | D1 (SQLite, via Worker binding) | Worker routes `/api/*`: D1 handlers plus an allowlist of kernel reads |
 
-The **cloud Worker is self-contained** — it does not call the Rust kernel. It implements the board API routes directly using Effect-TS programs against the D1 binding. This is intentional: the board's cloud deployment is an edge-native app, not a proxy to the kernel daemon.
+The cloud Worker implements the board API routes directly using Effect-TS programs against the D1 binding. It calls the kernel only for data the kernel alone holds (acceptance rollups, inbox stats, narrowed analytics, traces, network logs, schedules) and for the analytics sync into D1, and only when both `KERNEL_URL` and `KERNEL_API_TOKEN` are set.
 
 ## Worker Entry Point (`src/worker.ts`)
 
 The Worker `fetch` handler routes requests in order:
 
-1. **`/api/*`** — matched against a route table of Effect programs. Each handler receives a `D1Client` (Effect `Context.Tag`) and returns `Effect<Response, D1Error, D1Client>`. Errors are caught at the boundary and mapped to JSON error responses.
-2. **Static assets** — delegated to the `ASSETS` binding (Cloudflare Workers Static Assets).
+1. **`/api/*`**
+   1. **Access check** (`src/access.ts`) — the request must carry a valid Access JWT, else `401 {"error":"unauthorized"}`.
+   2. **Same-origin check** — a `POST`, `PUT`, `PATCH` or `DELETE` whose `Origin` differs from the Worker's origin, or whose `Sec-Fetch-Site` is neither `same-origin` nor `none`, gets `403`.
+   3. **Kernel-owned reads with a fallback** — `GET /api/board/issues/:id/acceptance` and `GET /api/inbox/stats` read from the kernel and return an empty rollup or zero stats when the kernel is not configured, unreachable, or answers with an error.
+   4. **Kernel allowlist** (`KERNEL_ROUTES` in `src/kernel.ts`) — forwarded to the kernel, see [Kernel routes](#kernel-routes).
+   5. **D1 route table** — Effect programs that receive a `D1Client` (Effect `Context.Tag`) and return `Effect<Response, D1Error, D1Client>`. Errors are caught at the boundary and mapped to JSON error responses.
+   6. Anything else returns `404`.
+2. **Static assets** — delegated to the `ASSETS` binding (Cloudflare Workers Static Assets). No Access check in the Worker; Access in front of the hostname gates them.
 3. **SPA fallback** — non-asset 404s serve `/index.html` for client-side routing.
+
+API responses carry no CORS headers: the SPA calls the API on its own origin.
+
+### Authentication
+
+The Worker verifies the Cloudflare Access JWT from the `Cf-Access-Jwt-Assertion` header, or from the `CF_Authorization` cookie when the header is absent:
+
+- The signature must be RS256 and verify against a key in the team JWKS at `<ACCESS_TEAM_DOMAIN>/cdn-cgi/access/certs`. The Worker caches the JWKS per isolate for 10 minutes and refetches it on an unknown `kid` at most once every 30 seconds.
+- `iss` must equal the team domain, `aud` must contain `ACCESS_AUD`, and `exp` / `nbf` must hold with 60 seconds of clock skew.
+- If `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` are both unset and `ALLOW_ANONYMOUS` is `"true"`, the Worker serves `/api/*` without a token. Any other configuration without both Access vars returns `401` for every `/api/*` request. `ALLOW_ANONYMOUS` exists for `wrangler dev` and the Workers test pool; a deployed Worker must not set it.
+
+### Kernel routes
+
+Upstream kernel requests carry `Authorization: Bearer <KERNEL_API_TOKEN>`, `Accept`, `Last-Event-ID` (SSE), and for `POST` a JSON body of at most 64 KiB. No client header is forwarded, so cookies and Access headers never reach the kernel. Responses keep only `Content-Type` and `Cache-Control` from the kernel. A `POST` without `Content-Type: application/json` gets `415`.
+
+| Method | Path | Condition |
+|--------|------|-----------|
+| `GET` | `/api/analytics`, `/api/analytics/cost`, `/api/analytics/spans` | `?kind=internal\|external` or `?created_by=`; otherwise served from D1 |
+| `GET` | `/api/analytics/latency` | |
+| `GET` | `/api/sessions/stream`, `/api/sessions/:id/stream` | SSE |
+| `GET` | `/api/sessions/:id/tree`, `/api/sessions/:id/prompts` | |
+| `GET` | `/api/contributions` | |
+| `GET` | `/api/net/stats`, `/api/net/domains`, `/api/net/daily`, `/api/net/logs` | |
+| `GET` | `/api/schedules`, `/api/schedules/summary`, `/api/schedules/runs`, `/api/schedules/:id`, `/api/schedules/:id/runs` | |
+| `POST` | `/api/team/recommend`, `/api/team/render` | Compute only; no state change |
+
+Agent runs (`/api/agents/*`), macOS control (`/api/macos/*`), schedule writes, inbox messages and every other kernel route are local-only: the Worker returns `404` for them.
+
+### Worker configuration
+
+| Name | Kind | Purpose |
+|------|------|---------|
+| `ACCESS_TEAM_DOMAIN` | var | Access team domain, `https://<team>.cloudflareaccess.com` |
+| `ACCESS_AUD` | var | Access application audience tag; comma-separated to accept several |
+| `ALLOW_ANONYMOUS` | var | `"true"` serves `/api/*` without Access when both Access vars are unset; local and test only |
+| `KERNEL_URL` | secret | Publicly reachable kernel base URL (tunnel or hosted) |
+| `KERNEL_API_TOKEN` | secret | Kernel API token, sent as `Authorization: Bearer` |
 
 ### API Routes
 
@@ -52,7 +113,8 @@ The Worker `fetch` handler routes requests in order:
 | `GET` | `/api/board/issues/:id/comments` | List comments |
 | `GET` | `/api/board/issues/:id/events` | List issue events |
 | `POST` | `/api/board/issues/:id/link-session` | Link session to issue |
-| `GET` | `/api/inbox/stats` | Inbox stats (stub) |
+| `GET` | `/api/board/issues/:id/acceptance` | Acceptance rollup from the kernel (empty rollup without one) |
+| `GET` | `/api/inbox/stats` | Inbox stats from the kernel (zero stats without one) |
 
 ## D1 Database
 
@@ -264,6 +326,8 @@ For local D1 testing (without the Rust kernel):
 # Start Worker locally with Miniflare (includes local D1)
 cd apps/gctrl-board && wrangler dev
 ```
+
+`wrangler dev` reads vars and secrets from `apps/gctrl-board/.dev.vars` (gitignored). Without Access configured, `/api/*` returns `401` unless that file sets `ALLOW_ANONYMOUS=true`; add `KERNEL_URL` and `KERNEL_API_TOKEN` there to reach a local kernel.
 
 ## Local vs Cloud Storage
 
