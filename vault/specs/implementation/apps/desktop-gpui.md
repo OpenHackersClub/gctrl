@@ -19,7 +19,7 @@ The rest of `apps/gctrl-desktop/` supports the crate:
 ```
 apps/gctrl-desktop/native/
 ├── Cargo.toml
-├── rust-toolchain.toml       # Rust 1.100.1; gpui-pre 0.3.15 needs 1.98 or later
+├── rust-toolchain.toml       # Rust 1.100.1; builds gpui-pre 0.3.16
 ├── Info.plist                # bundle template: identifier, scheme, version
 ├── entitlements.plist        # hardened runtime, no JIT entitlements
 ├── assets/                   # status-item template icon
@@ -55,7 +55,7 @@ apps/gctrl-desktop/native/
 
 | Crate | Version | Use |
 | --- | --- | --- |
-| `gpui-kit` | `=0.12.0` | GPUI (`gpui-pre` 0.3.15), `gpui-component` 0.12 and the Lucide icon assets, pinned together. Components: input, textarea, table, virtual list, select, dialog, sheet, popover, tabs, scroll, Markdown text view, chart, theme, notifications. The app does not depend on crates.io `gpui` 0.2.2. |
+| `gpui-kit` | `=0.13.0` | GPUI (`gpui-pre` 0.3.16), `gpui-component` 0.13 and the Lucide icon assets, pinned together. Components: input, textarea, table, virtual list, select, dialog, sheet, popover, tabs, scroll, Markdown text view, chart, theme, notifications. The app does not depend on the crates.io `gpui` crate (0.3.0, from zed-industries/gpui): no gpui-kit release builds on it ([#276](https://github.com/OpenHackersClub/gctrl/issues/276)). |
 | `tray-icon` | `0.27` | NSStatusItem; GPUI has no status-item API |
 | `muda` | `0.22` | The status item's NSMenu and its click events |
 | `ureq` | `3` | Blocking HTTP and SSE reads on the GPUI background executor; no Tokio runtime. The `rustls` feature with the bundled Mozilla roots serves the HTTPS update feed |
@@ -67,7 +67,7 @@ apps/gctrl-desktop/native/
 | `hmac`, `getrandom` | `0.12`, `0.3` | Kernel token proof: HMAC-SHA256 check and the random nonce |
 | `regex`, `chrono`, `futures`, `libc`, `log` | — | Route and URL patterns, timestamps, channels, signals, logging |
 
-`gpui-pre` 0.3.15 provides `set_activation_policy`, `show_system_notification`, `set_menus`, `set_dock_menu`, `on_open_urls`, `on_reopen`, `prompt_for_paths`, `QuitMode::Explicit` and AccessKit integration. `gpui-kit` moves GPUI, `gpui-base`, `gpui-component` and the assets together, so an upgrade is one version bump in one PR.
+`gpui-pre` 0.3.16 provides `set_activation_policy`, `show_system_notification`, `set_menus`, `set_dock_menu`, `on_open_urls`, `on_reopen`, `prompt_for_paths`, `QuitMode::Explicit` and AccessKit integration. `gpui-kit` moves GPUI, `gpui-base`, `gpui-component` and the assets together, so an upgrade is one version bump in one PR.
 
 `tray-icon` and `muda` deliver menu events while GPUI owns the `NSApplication` run loop: the `muda` event handler sends each clicked item's id over a channel, and a task on the GPUI foreground executor reads it.
 
