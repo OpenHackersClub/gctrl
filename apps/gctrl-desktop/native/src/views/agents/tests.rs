@@ -14,6 +14,7 @@ use crate::testing;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{TestAppContext, WindowHandle};
+use search::SessionSearch;
 use std::sync::Arc;
 
 fn list_default() -> String {
@@ -1760,4 +1761,180 @@ fn a_run_change_releases_every_decoded_image(cx: &mut TestAppContext) {
     );
     assert_eq!(read(cx, &view, |v| v.graphs.full_captures()), 0);
     assert_eq!(read(cx, &view, |v| v.graphs.cached_captures()), 0);
+}
+
+// ── Session search ──
+
+fn search(cx: &mut TestAppContext, view: &Entity<AgentsView>) -> Entity<SessionSearch> {
+    read(cx, view, |v| v.search.clone())
+        .and_then(|s| s.upgrade())
+        .expect("search open")
+}
+
+fn press(cx: &mut TestAppContext, window: Window_, key: &str) {
+    cx.update_window(window.into(), |_, window, cx| window.press(key, cx))
+        .unwrap();
+}
+
+fn type_text(cx: &mut TestAppContext, window: Window_, text: &str) {
+    cx.update_window(window.into(), |_, window, cx| window.input(text, cx))
+        .unwrap();
+}
+
+fn hit_ids(cx: &mut TestAppContext, s: &Entity<SessionSearch>) -> Vec<String> {
+    cx.read(|cx| s.read(cx).hit_runs().map(|r| r.id.clone()).collect())
+}
+
+/// A board on `codex:a` (live, billing) and `codex:b`; the search's full
+/// list adds the stale `codex:old`.
+fn search_setup(cx: &mut TestAppContext) -> (Arc<FakeKernel>, Window_, Entity<AgentsView>) {
+    let a = run("codex:a", "api", |r| {
+        live_idle(r);
+        r.goal = Some("Fix billing rounding".into());
+    });
+    let b = run("codex:b", "web", |r| {
+        r.last_prompt = Some("tidy the css".into())
+    });
+    let old = run("codex:old", "api", |r| {
+        r.stale = true;
+        r.goal = Some("Rotate the signing key".into());
+    });
+    let (fake, window, view) = loaded(cx, vec![a.clone(), b.clone()]);
+    fake.on_get(&list_path(true, true), response(vec![a, b, old]));
+    (fake, window, view)
+}
+
+#[gpui_kit::test]
+fn typing_on_the_board_opens_the_search_and_enter_goes_to_the_session(cx: &mut TestAppContext) {
+    let (fake, window, view) = search_setup(cx);
+    fake.on_post(
+        &open_path("codex:a"),
+        serde_json::json!({"action": "focused", "detail": "iTerm2"}),
+    );
+    press(cx, window, "b");
+    assert!(has_dialog(cx, window));
+    let s = search(cx, &view);
+    assert_eq!(cx.read(|cx| s.read(cx).query(cx)), "b");
+    type_text(cx, window, "illing");
+    cx.run_until_parked();
+    assert_eq!(cx.read(|cx| s.read(cx).query(cx)), "billing");
+    assert_eq!(hit_ids(cx, &s), ["codex:a"]);
+    press(cx, window, "enter");
+    cx.run_until_parked();
+    assert_eq!(fake.sent_to(Method::Post, &open_path("codex:a")).len(), 1);
+    assert!(!has_dialog(cx, window));
+}
+
+#[gpui_kit::test]
+fn cmd_k_searches_stale_runs_and_shift_enter_shows_the_map(cx: &mut TestAppContext) {
+    let (fake, window, view) = search_setup(cx);
+    let old = run("codex:old", "api", |r| {
+        r.stale = true;
+        r.goal = Some("Rotate the signing key".into());
+    });
+    fake.on_get(&run_path("codex:old"), with_map(&old));
+    press(cx, window, "cmd-k");
+    let s = search(cx, &view);
+    assert!(!cx.read(|cx| s.read(cx).complete));
+    cx.run_until_parked();
+    assert!(cx.read(|cx| s.read(cx).complete));
+    assert_eq!(fake.sent_to(Method::Get, &list_path(true, true)).len(), 1);
+    type_text(cx, window, "signing");
+    assert_eq!(hit_ids(cx, &s), ["codex:old"]);
+    press(cx, window, "shift-enter");
+    cx.run_until_parked();
+    assert!(!has_dialog(cx, window));
+    assert!(
+        fake.sent_to(Method::Post, &open_path("codex:old"))
+            .is_empty()
+    );
+    assert_eq!(
+        read(cx, &view, |v| v.inspected.clone()).as_deref(),
+        Some("codex:old")
+    );
+    // The board does not list the stale run; the pane shows its own copy.
+    assert_eq!(
+        read(cx, &view, |v| v.run("codex:old").map(|r| r.id.clone())).as_deref(),
+        Some("codex:old")
+    );
+    draw(cx, window);
+}
+
+#[gpui_kit::test]
+fn arrow_keys_move_the_selection_and_a_click_opens_a_result(cx: &mut TestAppContext) {
+    let (fake, window, view) = search_setup(cx);
+    fake.on_post(
+        &open_path("codex:b"),
+        serde_json::json!({"action": "launched", "detail": "iTerm2", "command": "x"}),
+    );
+    click(cx, window, "agents-search");
+    cx.run_until_parked();
+    let s = search(cx, &view);
+    // Empty query: the live run first, then the newest.
+    assert_eq!(hit_ids(cx, &s)[0], "codex:a");
+    press(cx, window, "down");
+    press(cx, window, "down");
+    press(cx, window, "down");
+    press(cx, window, "up");
+    assert_eq!(cx.read(|cx| s.read(cx).selected), 1);
+    draw(cx, window);
+    click(cx, window, "search-hit-codex:b");
+    cx.run_until_parked();
+    assert_eq!(fake.sent_to(Method::Post, &open_path("codex:b")).len(), 1);
+    assert!(!has_dialog(cx, window));
+}
+
+#[gpui_kit::test]
+fn a_failed_full_list_keeps_searching_the_board_runs(cx: &mut TestAppContext) {
+    let (fake, window, view) = loaded(cx, vec![run("codex:a", "api", |_| {})]);
+    fake.fail(Method::Get, &list_path(true, true), 500, "500: boom");
+    press(cx, window, "cmd-f");
+    cx.run_until_parked();
+    let s = search(cx, &view);
+    assert!(!cx.read(|cx| s.read(cx).complete));
+    assert_eq!(hit_ids(cx, &s), ["codex:a"]);
+    draw(cx, window);
+}
+
+#[gpui_kit::test]
+fn the_board_with_both_toggles_on_searches_its_own_list(cx: &mut TestAppContext) {
+    let (fake, window, view) = loaded(cx, vec![run("codex:a", "api", |_| {})]);
+    fake.on_get(
+        &list_path(true, true),
+        response(vec![run("codex:a", "api", |_| {})]),
+    );
+    with_view(cx, window, &view, |v, _, cx| {
+        v.set_include_headless(true, cx);
+        v.set_include_stale(true, cx);
+    });
+    cx.run_until_parked();
+    let before = fake.sent_to(Method::Get, &list_path(true, true)).len();
+    press(cx, window, "x");
+    cx.run_until_parked();
+    let s = search(cx, &view);
+    assert!(cx.read(|cx| s.read(cx).complete));
+    assert_eq!(
+        fake.sent_to(Method::Get, &list_path(true, true)).len(),
+        before
+    );
+}
+
+#[gpui_kit::test]
+fn typing_after_a_toolbar_click_opens_the_search_but_not_in_the_projects_filter(
+    cx: &mut TestAppContext,
+) {
+    let (_, window, view) = search_setup(cx);
+    click(cx, window, "project-filter-button");
+    draw(cx, window);
+    click(cx, window, "project-filter-input");
+    press(cx, window, "a");
+    assert!(!has_dialog(cx, window));
+    press(cx, window, "escape");
+    click(cx, window, "toggle-headless");
+    press(cx, window, "a");
+    assert!(has_dialog(cx, window));
+    press(cx, window, "escape");
+    cx.run_until_parked();
+    assert!(!has_dialog(cx, window));
+    assert_eq!(read(cx, &view, |v| v.status()), BoardStatus::Lanes(2));
 }

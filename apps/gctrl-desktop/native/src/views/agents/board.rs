@@ -6,11 +6,12 @@ use super::lanes::{
     Column, Lane, LaneLink, LinkKind, card_goal, card_headline, card_progress, format_usage,
     lane_summary,
 };
-use super::{AgentsView, BoardStatus, VIRTUAL_LANE_RUNS};
+use super::{AgentsView, BoardStatus, VIRTUAL_LANE_RUNS, search};
 use crate::kernel::api::agents::{AgentRun, Harness};
 use crate::platform::external_url;
 use crate::ui::{self, hue, time};
 use chrono::{DateTime, Utc};
+use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -62,7 +63,7 @@ fn card_accent(c: Column) -> Hsla {
 }
 
 /// Harness mark: label, colour, full name.
-fn harness_mark(h: Harness) -> (&'static str, Hsla, &'static str) {
+pub(super) fn harness_mark(h: Harness) -> (&'static str, Hsla, &'static str) {
     match h {
         Harness::ClaudeCode => ("CC", color(0xfdba74), "Claude Code"),
         Harness::Codex => ("CX", color(0x7dd3fc), "Codex"),
@@ -102,15 +103,30 @@ impl AgentsView {
             .id("agents-page")
             .key_context("AgentsBoard")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 if this.viewer_key(e.keystroke.key.as_str(), cx) {
                     cx.stop_propagation();
                     return;
                 }
-                if e.keystroke.key == "escape" && this.inspected.is_some() {
+                let k = &e.keystroke;
+                let m = &k.modifiers;
+                if k.key == "escape" && this.inspected.is_some() {
                     this.close_pane(cx);
-                    cx.stop_propagation();
+                } else if m.platform
+                    && !(m.control || m.alt || m.shift || m.function)
+                    && matches!(k.key.as_str(), "k" | "f")
+                {
+                    this.open_search("", window, cx);
+                } else if let Some(typed) = search::typed_char(e)
+                    && this.page == Page::Board
+                    && !this.filter.read(cx).typing(window, cx)
+                {
+                    // A key typed into the Projects filter stays there.
+                    this.open_search(&typed, window, cx);
+                } else {
+                    return;
                 }
+                cx.stop_propagation();
             }))
             .size_full()
             .min_w_0()
@@ -239,6 +255,15 @@ impl AgentsView {
             .border_color(hue::zinc(800))
             .text_size(px(11.))
             .child(pages)
+            .child(
+                Button::new("agents-search")
+                    .label("Search ⌘K")
+                    .icon(IconName::Search)
+                    .outline()
+                    .xsmall()
+                    .tooltip("Search every session, stale and headless included — or start typing")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_search("", window, cx))),
+            )
             .when(network, |this| this.child(ranges))
             .when(!network, |this| {
                 this.child(

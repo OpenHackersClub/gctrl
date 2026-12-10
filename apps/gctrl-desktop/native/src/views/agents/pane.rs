@@ -30,6 +30,9 @@ pub struct Pane {
     pub run_id: String,
     /// The list carries no map; the pane reads it from `GET /api/agents/{id}`.
     pub map: Option<SessionMap>,
+    /// The run from `GET /api/agents/{id}`, or from the search until it
+    /// answers; the board reads it only for a run its list lacks.
+    pub run: Option<AgentRun>,
     pub error: Option<String>,
     /// Keys of rows whose approval was typed ([`handoff_key`]).
     pub sent: HashSet<String>,
@@ -43,6 +46,7 @@ impl Pane {
         Self {
             run_id,
             map: None,
+            run: None,
             error: None,
             sent: HashSet::new(),
             approving: None,
