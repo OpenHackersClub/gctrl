@@ -183,7 +183,9 @@ fn overview_error_shows_retry_then_keeps_last_good_data(cx: &mut TestAppContext)
     render(cx, window);
     cx.update_window(window.into(), |_, window, cx| window.click("retry", cx))
         .unwrap();
-    // The retry fails again; then the kernel recovers.
+    // The retry fails again; then the kernel recovers. A refresh replaces
+    // the pending load, so the retry has to finish first.
+    cx.run_until_parked();
     k.on_get("/api/analytics", fixture!("overview"));
     cx.update(|cx| tab.update(cx, |t, cx| t.refresh(cx)));
     cx.run_until_parked();

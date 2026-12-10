@@ -19,7 +19,7 @@ path = "src/main.rs"
 bench = []
 
 [dependencies]
-gpui-kit = "=0.12.0"
+gpui-kit = "=0.13.0"
 tray-icon = "0.27"
 muda = "0.22"
 # `rustls` with the bundled Mozilla roots: the update feed is HTTPS.
@@ -44,7 +44,7 @@ hmac = "0.12"
 getrandom = "0.3"
 
 [dev-dependencies]
-gpui-kit = { version = "=0.12.0", features = ["test-support"] }
+gpui-kit = { version = "=0.13.0", features = ["test-support"] }
 tempfile = "3"
 
 [profile.release]

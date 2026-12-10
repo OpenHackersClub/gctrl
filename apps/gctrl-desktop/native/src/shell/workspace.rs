@@ -39,7 +39,7 @@ impl Nav {
 
     /// Open `path` in a new window.
     pub fn open_window(&self, path: &str, cx: &mut App) {
-        windows::open(Route::parse(path), cx);
+        windows::open(Route::parse(path), cx).detach();
     }
 
     /// A handle that goes nowhere, for tests that render a page alone.

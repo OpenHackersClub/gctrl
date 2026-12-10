@@ -22,10 +22,10 @@ pub fn init(cx: &mut TestAppContext, fake: Arc<FakeKernel>) {
 /// Open a 1280×820 test window whose content `build` returns.
 pub fn open<V: Render>(
     cx: &mut TestAppContext,
-    build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
 ) -> (WindowHandle<Root>, Entity<V>) {
-    cx.update(|cx| {
-        let (window, content) = gpui_kit::open_window(
+    let opening = cx.update(|cx| {
+        gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
                     origin: Point::default(),
@@ -36,9 +36,12 @@ pub fn open<V: Render>(
             cx,
             build,
         )
+    });
+    let (window, content) = cx
+        .foreground_executor()
+        .block_test(opening)
         .expect("open test window");
-        (window.downcast::<Root>().expect("Base Root"), content)
-    })
+    (window.downcast::<Root>().expect("Base Root"), content)
 }
 
 /// `open` for a view built with `cx.new`.

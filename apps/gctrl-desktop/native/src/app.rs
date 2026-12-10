@@ -279,20 +279,24 @@ pub fn run() {
         // The status item waits for the first frame: the window is what the
         // operator is waiting for.
         let first = windows::open(route, cx);
-        let install_status = |cx: &mut App| {
+        fn install_status(cx: &mut App) {
             if cx.global::<Services>().status.is_none() {
                 let status = StatusItem::install(windows::show_main, cx);
                 cx.global_mut::<Services>().status = Some(status);
             }
-        };
-        match first {
-            Some(handle) => {
-                let _ = handle.update(cx, |_, window, _| {
-                    window.on_next_frame(move |_, cx| install_status(cx));
-                });
-            }
-            None => install_status(cx),
         }
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            let first = first.await;
+            cx.update(|cx| match first {
+                Some(handle) => {
+                    let _ = handle.update(cx, |_, window, _| {
+                        window.on_next_frame(move |_, cx| install_status(cx));
+                    });
+                }
+                None => install_status(cx),
+            });
+        })
+        .detach();
 
         cx.spawn(async move |cx: &mut AsyncApp| {
             while let Some(u) = url_rx.next().await {
