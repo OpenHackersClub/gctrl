@@ -5,6 +5,7 @@ use super::lanes::{
     Column, Lane, LaneLink, LinkKind, card_goal, card_headline, card_progress, format_usage,
     lane_summary,
 };
+use super::list::Layout;
 use super::{AgentsView, BoardStatus, VIRTUAL_LANE_RUNS};
 use crate::kernel::api::agents::{AgentRun, Harness};
 use crate::platform::external_url;
@@ -34,12 +35,12 @@ const VIRTUAL_CARD: f32 = 136.;
 /// Height of a virtualized lane's columns.
 const VIRTUAL_LANE_HEIGHT: f32 = 560.;
 
-fn color(hex: u32) -> Hsla {
+pub(super) fn color(hex: u32) -> Hsla {
     rgb(hex).into()
 }
 
 /// Column header accent.
-fn column_accent(c: Column) -> Hsla {
+pub(super) fn column_accent(c: Column) -> Hsla {
     match c {
         Column::NeedsYou => color(0xf43f5e),
         Column::Running => color(0xf59e0b),
@@ -50,7 +51,7 @@ fn column_accent(c: Column) -> Hsla {
 }
 
 /// Card left-edge accent.
-fn card_accent(c: Column) -> Hsla {
+pub(super) fn card_accent(c: Column) -> Hsla {
     match c {
         Column::NeedsYou => color(0xf43f5e),
         Column::Running => color(0xfbbf24),
@@ -61,7 +62,7 @@ fn card_accent(c: Column) -> Hsla {
 }
 
 /// Harness mark: label, colour, full name.
-fn harness_mark(h: Harness) -> (&'static str, Hsla, &'static str) {
+pub(super) fn harness_mark(h: Harness) -> (&'static str, Hsla, &'static str) {
     match h {
         Harness::ClaudeCode => ("CC", color(0xfdba74), "Claude Code"),
         Harness::Codex => ("CX", color(0x7dd3fc), "Codex"),
@@ -72,7 +73,7 @@ fn harness_mark(h: Harness) -> (&'static str, Hsla, &'static str) {
 }
 
 /// Session-map states worth a chip; `active` is the default and shows none.
-fn status_chip(status: &str) -> Option<Hsla> {
+pub(super) fn status_chip(status: &str) -> Option<Hsla> {
     match status {
         "blocked" => Some(hue::rose()),
         "handoff" => Some(hue::amber()),
@@ -81,7 +82,7 @@ fn status_chip(status: &str) -> Option<Hsla> {
     }
 }
 
-fn small_text(size: f32) -> Div {
+pub(super) fn small_text(size: f32) -> Div {
     div().text_size(px(size))
 }
 
@@ -101,7 +102,11 @@ impl AgentsView {
             .id("agents-page")
             .key_context("AgentsBoard")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                if this.list_key(e.keystroke.key.as_str(), window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if e.keystroke.key == "escape" && this.inspected.is_some() {
                     this.close_pane(cx);
                     cx.stop_propagation();
@@ -115,8 +120,8 @@ impl AgentsView {
                     .flex_1()
                     .min_h_0()
                     .items_stretch()
-                    .child(
-                        div()
+                    .child(match self.layout {
+                        Layout::Kanban => div()
                             .id("agents-board")
                             .flex_1()
                             .min_w_0()
@@ -124,7 +129,13 @@ impl AgentsView {
                             .overflow_x_scroll()
                             .px_4()
                             .child(self.render_board(cx)),
-                    )
+                        Layout::List => div()
+                            .id("agents-list")
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(self.render_list(cx)),
+                    })
                     .children(pane),
             )
     }
@@ -162,6 +173,18 @@ impl AgentsView {
         let filter_label = format!("Projects {shown_projects}/{} ▾", self.projects.len());
         let filtered = !self.hidden.is_empty();
 
+        let layouts = h_flex().children(Layout::ALL.into_iter().map(|l| {
+            let button = Button::new(SharedString::from(format!("agents-layout-{}", l.key())))
+                .label(l.label())
+                .xsmall();
+            let button = if l == self.layout {
+                button.primary()
+            } else {
+                button.outline()
+            };
+            button.on_click(cx.listener(move |this, _, window, cx| this.set_layout(l, window, cx)))
+        }));
+
         let select = if self.selecting {
             h_flex()
                 .gap_2()
@@ -198,6 +221,7 @@ impl AgentsView {
             .border_b_1()
             .border_color(hue::zinc(800))
             .text_size(px(11.))
+            .child(layouts)
             .child(
                 Checkbox::new("toggle-headless")
                     .label("Show headless")

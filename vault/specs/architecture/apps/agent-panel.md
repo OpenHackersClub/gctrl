@@ -396,6 +396,12 @@ sequenceDiagram
 
 9. Route `/agents/new`, with a **New agent** nav entry, starts a run (§ Start a run). The left column lists `GET /api/agents/projects` with each project's key, checkout, live count and last activity, under a filter that matches every typed word against key or checkout. ↑ and ↓ move the selection; Enter moves focus to the prompt. The right column picks the agent from `harnesses` and holds the prompt. **Start in iTerm2** or ⌘↩ calls `POST /api/agents` and shows the result as a toast. On success the prompt clears, and the page stores the project and agent in `localStorage` (`gctrl.agents.lastStart`) as the next default. On failure the prompt stays.
 
+10. **Kanban** and **List** (desktop app) switch the board between its columns and a list with one row per run, so runs can be tracked the way an issue tracker tracks issues. The app stores the choice with the hidden projects.
+    1. Tabs above the list filter it by column and show each count: **Open** (every column but Done; the default), **Needs you**, **Running**, **Idle**, **Resumable** and **Done**.
+    2. A row shows its column as a coloured chip; the harness mark and `name [worktree]`, with the goal (else the title) under it; the project; where the work stands (a `blocked`, `handoff` or `done` chip, the current step, and `steps_done/steps_total` as a bar); the branch and the PR chip; cost or tokens; and the relative `updated_at`. A run in `gather_queue` shows **waiting to move**.
+    3. Rows sort by column, most urgent first, then by `updated_at`, newest first. A click on the **Status**, **Project** or **Updated** header sorts by that field, and a second click reverses the order.
+    4. The Projects filter, **Show headless** and **Show stale (7d+)** apply as on the board. A click on a row opens the session-map pane, as a click on a card does; ↑ and ↓ move the selection, and Enter opens the pane. A row's **iTerm2 ↗** works as a card's, and in select mode a click toggles the row for **Gather**.
+
 ## Privacy
 
 1. `/api/agents/*` is served only by the local kernel. The gctrl-board Cloudflare Worker does not proxy it, so prompts and paths stay on the machine.

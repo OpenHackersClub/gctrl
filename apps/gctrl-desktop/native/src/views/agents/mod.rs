@@ -16,6 +16,7 @@ mod board;
 mod filter;
 mod gather;
 pub mod lanes;
+pub mod list;
 mod pane;
 
 #[cfg(feature = "bench")]
@@ -33,13 +34,15 @@ use gather::GatherDialog;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable, ListAlignment,
-    ListState, ParentElement as _, Render, SharedString, Task, WeakEntity, Window, px,
+    ListState, ParentElement as _, Render, SharedString, Task, UniformListScrollHandle, WeakEntity,
+    Window, px,
 };
 use lanes::{
     GatherStage, Lane, ProjectOption, Toast, ToastKind, build_lanes, gather_error_message,
     gather_result_message, needs_you_session_ids, open_error_message, open_result_message,
     project_options,
 };
+use list::{Layout, ListTab, Sort};
 use pane::Pane;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -57,11 +60,14 @@ pub const VIRTUAL_LANE_RUNS: usize = 200;
 /// shows by default.
 const PREFS_FILE: &str = "agents-board.json";
 
-/// The view's stored preferences, the SPA's `gctrl.agents.hiddenProjects`.
+/// The view's stored preferences: the SPA's `gctrl.agents.hiddenProjects`
+/// and the board layout (`"kanban"` or `"list"`).
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Prefs {
     #[serde(default, rename = "hiddenProjects")]
     hidden_projects: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    layout: Option<String>,
 }
 
 fn prefs_path() -> Option<PathBuf> {
@@ -72,10 +78,9 @@ fn prefs_path() -> Option<PathBuf> {
     }
 }
 
-fn load_hidden(path: Option<&PathBuf>) -> HashSet<String> {
+fn load_prefs(path: Option<&PathBuf>) -> Prefs {
     path.and_then(|p| std::fs::read(p).ok())
         .and_then(|b| serde_json::from_slice::<Prefs>(&b).ok())
-        .map(|p| p.hidden_projects.into_iter().collect())
         .unwrap_or_default()
 }
 
@@ -96,6 +101,12 @@ pub struct AgentsView {
     _nav: Nav,
     focus: FocusHandle,
     window: AnyWindowHandle,
+    layout: Layout,
+    list_tab: ListTab,
+    list_sort: Sort,
+    /// The list row the keyboard selection is on.
+    list_selected: Option<String>,
+    list_scroll: UniformListScrollHandle,
     include_headless: bool,
     include_stale: bool,
     show_done: bool,
@@ -136,13 +147,24 @@ pub struct AgentsView {
 impl AgentsView {
     pub fn new(nav: Nav, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let prefs = prefs_path();
-        let hidden = load_hidden(prefs.as_ref());
+        let stored = load_prefs(prefs.as_ref());
+        let layout = stored
+            .layout
+            .as_deref()
+            .and_then(Layout::parse)
+            .unwrap_or_default();
+        let hidden = stored.hidden_projects.into_iter().collect();
         let board = cx.weak_entity();
         let filter = cx.new(|cx| ProjectFilter::new(board, window, cx));
         let mut view = Self {
             _nav: nav,
             focus: cx.focus_handle(),
             window: window.window_handle(),
+            layout,
+            list_tab: ListTab::default(),
+            list_sort: Sort::default(),
+            list_selected: None,
+            list_scroll: UniformListScrollHandle::new(),
             include_headless: false,
             include_stale: false,
             show_done: false,
@@ -313,24 +335,28 @@ impl AgentsView {
     /// Replace the hidden projects and store them.
     pub fn set_hidden(&mut self, hidden: HashSet<String>, cx: &mut Context<Self>) {
         self.hidden = hidden;
-        if let Some(path) = &self.prefs {
-            let mut list: Vec<String> = self.hidden.iter().cloned().collect();
-            list.sort();
-            let write = path
-                .parent()
-                .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|_| {
-                    let body = serde_json::to_vec_pretty(&Prefs {
-                        hidden_projects: list,
-                    })
-                    .unwrap_or_default();
-                    std::fs::write(path, body)
-                });
-            if let Err(e) = write {
-                log::warn!("agents board: could not store hidden projects: {e}");
-            }
-        }
+        self.save_prefs();
         cx.notify();
+    }
+
+    /// Store the hidden projects and the layout.
+    fn save_prefs(&self) {
+        let Some(path) = &self.prefs else { return };
+        let mut hidden_projects: Vec<String> = self.hidden.iter().cloned().collect();
+        hidden_projects.sort();
+        let prefs = Prefs {
+            hidden_projects,
+            layout: Some(self.layout.key().to_string()),
+        };
+        let write = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|_| {
+                std::fs::write(path, serde_json::to_vec_pretty(&prefs).unwrap_or_default())
+            });
+        if let Err(e) = write {
+            log::warn!("agents board: could not store preferences: {e}");
+        }
     }
 
     fn toggle_lane(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -379,6 +405,14 @@ impl AgentsView {
     pub fn inspect(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.inspected.as_deref() == Some(id) {
             self.close_pane(cx);
+            return;
+        }
+        self.show(id, window, cx);
+    }
+
+    /// Show `id` in the pane; a pane that already shows it stays open.
+    pub fn show(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.inspected.as_deref() == Some(id) {
             return;
         }
         self.inspected = Some(id.to_string());
