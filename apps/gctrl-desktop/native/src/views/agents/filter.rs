@@ -13,9 +13,9 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity,
-    Window, div, px,
+    App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, WeakEntity, Window, div, px,
 };
 use std::collections::HashSet;
 
@@ -38,6 +38,11 @@ impl ProjectFilter {
             query,
             _query_changed: sub,
         }
+    }
+
+    /// Whether the text filter holds focus: keys typed there stay there.
+    pub fn typing(&self, window: &Window, cx: &App) -> bool {
+        self.query.focus_handle(cx).is_focused(window)
     }
 
     /// Options whose key contains the query, case-insensitively.
@@ -197,7 +202,7 @@ impl Render for ProjectFilter {
                     .pb_2()
                     .border_b_1()
                     .border_color(hue::zinc(800))
-                    .child(Input::new(&self.query).small())
+                    .child(Input::new(&self.query).id("project-filter-input").small())
                     .child(actions),
             )
             .child(list)

@@ -87,9 +87,11 @@ const NAV: [(Page, &str, IconName, &str); 6] = [
 impl Workspace {
     pub fn new(route: Route, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let nav = Nav(cx.weak_entity());
-        let page = views::build(&route, nav, window, cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        // After the workspace takes focus, so a page that focuses itself
+        // (the agents board) keeps it.
+        let page = views::build(&route, nav, window, cx);
         window.set_window_title(&format!("gctrl — {}", route.title()));
         let activation = cx.observe_window_activation(window, |_, window, cx| {
             if window.is_window_active() {

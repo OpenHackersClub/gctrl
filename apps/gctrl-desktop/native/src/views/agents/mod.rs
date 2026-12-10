@@ -11,12 +11,15 @@
 //!   **Gather N into a Space…** opens the gather dialog.
 //! - The board polls `GET /api/agents` and the pending inbox requests every
 //!   5 s, and keeps its last good data when a poll fails.
+//! - **Search**, ⌘K, ⌘F, or typing on the board opens the session search
+//!   ([`search`]).
 
 mod board;
 mod filter;
 mod gather;
 pub mod lanes;
 mod pane;
+pub mod search;
 
 #[cfg(feature = "bench")]
 pub mod bench;
@@ -41,6 +44,7 @@ use lanes::{
     project_options,
 };
 use pane::Pane;
+use search::SessionSearch;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -123,6 +127,7 @@ pub struct AgentsView {
     rendered_minute: i64,
     filter: Entity<ProjectFilter>,
     gather_dialog: Option<WeakEntity<GatherDialog>>,
+    search: Option<WeakEntity<SessionSearch>>,
     last_toast: Option<Toast>,
     load: Option<Task<()>>,
     /// The shown lanes as a lazily measured list: only lanes in view are
@@ -165,12 +170,15 @@ impl AgentsView {
             rendered_minute: 0,
             filter,
             gather_dialog: None,
+            search: None,
             last_toast: None,
             load: None,
             lane_list: ListState::new(0, ListAlignment::Top, px(600.)),
             now: Utc::now(),
             _poll: Task::ready(()),
         };
+        // Focus the board, so ⌘K and type-to-search reach it.
+        window.focus(&view.focus, cx);
         // The first load starts with the view, so the poll's immediate first
         // tick has nothing to do.
         view.reload(false, cx);
@@ -288,8 +296,18 @@ impl AgentsView {
         t
     }
 
+    /// A run from the list, else the pane's own copy: a run the search
+    /// found among the stale and headless runs the board does not list.
     fn run(&self, id: &str) -> Option<&AgentRun> {
-        self.data.as_ref()?.runs.iter().find(|r| r.id == id)
+        self.data
+            .as_ref()
+            .and_then(|d| d.runs.iter().find(|r| r.id == id))
+            .or_else(|| {
+                self.pane
+                    .as_ref()
+                    .filter(|p| p.run_id == id)
+                    .and_then(|p| p.run.as_ref())
+            })
     }
 
     fn lane_expanded(&self, lane: &Lane) -> bool {
@@ -389,6 +407,20 @@ impl AgentsView {
         cx.notify();
     }
 
+    /// Show `run` in the pane, without closing it when it already shows it.
+    pub fn show_run(&mut self, run: AgentRun, window: &mut Window, cx: &mut Context<Self>) {
+        if self.inspected.as_deref() != Some(run.id.as_str()) {
+            self.inspected = Some(run.id.clone());
+            self.pane = Some(Pane::new(run.id.clone()));
+            self.fetch_pane(cx);
+        }
+        if let Some(p) = self.pane.as_mut() {
+            p.run = Some(run);
+        }
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
     pub fn close_pane(&mut self, cx: &mut Context<Self>) {
         self.inspected = None;
         self.pane = None;
@@ -414,8 +446,9 @@ impl AgentsView {
                 if let Some(p) = this.pane.as_mut().filter(|p| p.run_id == id) {
                     p.load = None;
                     match result {
-                        Ok(run) => {
-                            p.map = run.map;
+                        Ok(mut run) => {
+                            p.map = run.map.take();
+                            p.run = Some(run);
                             p.error = None;
                         }
                         Err(e) => p.error = Some(e.message()),
@@ -557,6 +590,38 @@ impl AgentsView {
             },
         )
         .detach();
+    }
+
+    // ── Search ──
+
+    /// Open the session search, with `typed` as the query. The board's runs
+    /// show at once; the stale and headless ones follow from the kernel.
+    pub fn open_search(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let runs = self
+            .data
+            .as_ref()
+            .map(|d| d.runs.clone())
+            .unwrap_or_default();
+        let complete = self.include_headless && self.include_stale;
+        let needs_you = self.needs_you.clone();
+        let board = cx.weak_entity();
+        let search =
+            cx.new(|cx| SessionSearch::new(board, runs, needs_you, complete, typed, window, cx));
+        self.search = Some(search.downgrade());
+        let content = search.clone();
+        window.open_dialog(cx, move |d, _, _| {
+            // Enter belongs to the search field: the dialog's OK stays open,
+            // and the search closes the dialog itself.
+            d.w(px(680.))
+                .margin_top(px(72.))
+                .close_button(false)
+                .on_ok(|_, _, _| false)
+                .child(content.clone())
+        });
+        search.update(cx, |s, cx| s.focus(window, cx));
     }
 
     // ── Toasts ──
