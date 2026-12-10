@@ -6,6 +6,7 @@ use super::lanes::{
     Column, Lane, LaneLink, LinkKind, card_goal, card_headline, card_progress, format_usage,
     lane_summary,
 };
+use super::list::Layout;
 use super::{AgentsView, BoardStatus, VIRTUAL_LANE_RUNS, search};
 use crate::kernel::api::agents::{AgentRun, Harness};
 use crate::platform::external_url;
@@ -36,7 +37,7 @@ const VIRTUAL_CARD: f32 = 136.;
 /// Height of a virtualized lane's columns.
 const VIRTUAL_LANE_HEIGHT: f32 = 560.;
 
-fn color(hex: u32) -> Hsla {
+pub(super) fn color(hex: u32) -> Hsla {
     rgb(hex).into()
 }
 
@@ -52,7 +53,7 @@ pub(super) fn column_accent(c: Column) -> Hsla {
 }
 
 /// Card left-edge accent.
-fn card_accent(c: Column) -> Hsla {
+pub(super) fn card_accent(c: Column) -> Hsla {
     match c {
         Column::NeedsYou => color(0xf43f5e),
         Column::Running => color(0xfbbf24),
@@ -74,7 +75,7 @@ pub(super) fn harness_mark(h: Harness) -> (&'static str, Hsla, &'static str) {
 }
 
 /// Session-map states worth a chip; `active` is the default and shows none.
-fn status_chip(status: &str) -> Option<Hsla> {
+pub(super) fn status_chip(status: &str) -> Option<Hsla> {
     match status {
         "blocked" => Some(hue::rose()),
         "handoff" => Some(hue::amber()),
@@ -83,7 +84,7 @@ fn status_chip(status: &str) -> Option<Hsla> {
     }
 }
 
-fn small_text(size: f32) -> Div {
+pub(super) fn small_text(size: f32) -> Div {
     div().text_size(px(size))
 }
 
@@ -104,7 +105,10 @@ impl AgentsView {
             .key_context("AgentsBoard")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
-                if this.viewer_key(e.keystroke.key.as_str(), cx) {
+                let key = e.keystroke.key.as_str();
+                if this.viewer_key(key, cx)
+                    || (this.page == Page::Board && this.list_key(key, window, cx))
+                {
                     cx.stop_propagation();
                     return;
                 }
@@ -136,8 +140,8 @@ impl AgentsView {
                     .flex_1()
                     .min_h_0()
                     .items_stretch()
-                    .child(match self.page {
-                        Page::Board => div()
+                    .child(match (self.page, self.layout) {
+                        (Page::Board, Layout::Kanban) => div()
                             .id("agents-board")
                             .flex_1()
                             .min_w_0()
@@ -145,6 +149,12 @@ impl AgentsView {
                             .overflow_x_scroll()
                             .px_4()
                             .child(self.render_board(cx)),
+                        (Page::Board, Layout::List) => div()
+                            .id("agents-list")
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(self.render_list(cx)),
                         _ => div()
                             .id("agents-graph")
                             .flex_1()
@@ -202,6 +212,17 @@ impl AgentsView {
             };
             button.on_click(cx.listener(move |this, _, window, cx| this.set_page(p, window, cx)))
         }));
+        let layouts = h_flex().children(Layout::ALL.into_iter().map(|l| {
+            let button = Button::new(SharedString::from(format!("agents-layout-{}", l.key())))
+                .label(l.label())
+                .xsmall();
+            let button = if l == self.layout {
+                button.primary()
+            } else {
+                button.outline()
+            };
+            button.on_click(cx.listener(move |this, _, window, cx| this.set_layout(l, window, cx)))
+        }));
         let ranges = h_flex().children([graph::Range::Week, graph::Range::All].into_iter().map(
             |r| {
                 let (id, label) = match r {
@@ -255,6 +276,7 @@ impl AgentsView {
             .border_color(hue::zinc(800))
             .text_size(px(11.))
             .child(pages)
+            .when(board, |this| this.child(layouts))
             .child(
                 Button::new("agents-search")
                     .label("Search ⌘K")

@@ -1938,3 +1938,343 @@ fn typing_after_a_toolbar_click_opens_the_search_but_not_in_the_projects_filter(
     assert!(!has_dialog(cx, window));
     assert_eq!(read(cx, &view, |v| v.status()), BoardStatus::Lanes(2));
 }
+
+// ── List layout ──
+
+use super::list::{Layout, ListTab, SortKey, tab_counts};
+
+fn element(cx: &mut TestAppContext, window: Window_, id: &str) -> bool {
+    let id = gpui_kit::ElementId::Name(SharedString::from(id.to_string()));
+    cx.update_window(window.into(), |_, window, _| window.try_find(id).is_some())
+        .unwrap()
+}
+
+fn press(cx: &mut TestAppContext, window: Window_, key: &'static str) {
+    cx.update_window(window.into(), |_, window, cx| window.press(key, cx))
+        .unwrap();
+}
+
+fn at(hour: u32) -> String {
+    format!("2026-12-01T{hour:02}:00:00Z")
+}
+
+/// Five runs, one per column: `a` needs you (api, 08:00), `b` runs (web,
+/// 09:00), `c` is idle (api, 10:00), `d` is resumable (cli, 11:00), `e` is
+/// done (web, 12:00).
+fn five() -> Vec<AgentRun> {
+    vec![
+        run("claude:a", "api", |r| {
+            live_idle(r);
+            r.updated_at = at(8);
+            r.progress = Some(Progress {
+                status: Some("blocked".into()),
+                current_step: Some("Waiting on a review".into()),
+                steps_done: 1,
+                steps_total: 4,
+                ..Default::default()
+            });
+        }),
+        run("claude:b", "web", |r| {
+            r.state = RunState::Running;
+            r.live = Some(LiveInfo {
+                pid: 8,
+                tty: None,
+                status: LiveStatus::Busy,
+            });
+            r.updated_at = at(9);
+        }),
+        run("claude:c", "api", |r| {
+            live_idle(r);
+            r.updated_at = at(10);
+        }),
+        run("claude:d", "cli", |r| r.updated_at = at(11)),
+        run("claude:e", "web", |r| {
+            r.state = RunState::Done;
+            r.updated_at = at(12);
+        }),
+    ]
+}
+
+fn list_open(cx: &mut TestAppContext) -> (Arc<FakeKernel>, Window_, Entity<AgentsView>) {
+    let (fake, window, view) = loaded(cx, five());
+    click(cx, window, "agents-layout-list");
+    draw(cx, window);
+    (fake, window, view)
+}
+
+fn rows(cx: &mut TestAppContext, view: &Entity<AgentsView>) -> Vec<String> {
+    read(cx, view, |v| {
+        v.list_rows()
+            .iter()
+            .map(|r| r.id.trim_start_matches("claude:").to_string())
+            .collect()
+    })
+}
+
+#[gpui_kit::test]
+fn the_layout_toggle_switches_and_persists_with_the_hidden_projects(cx: &mut TestAppContext) {
+    let (_, window, view) = loaded(cx, five());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("agents-board.json");
+    with_view(cx, window, &view, |v, _, cx| {
+        v.prefs = Some(path.clone());
+        v.set_hidden(HashSet::from(["x".to_string()]), cx);
+    });
+    assert_eq!(read(cx, &view, |v| v.layout), Layout::Kanban);
+    click(cx, window, "agents-layout-list");
+    assert_eq!(read(cx, &view, |v| v.layout), Layout::List);
+    let stored = load_prefs(Some(&path));
+    assert_eq!(
+        stored.layout.as_deref().and_then(Layout::parse),
+        Some(Layout::List)
+    );
+    assert_eq!(stored.hidden_projects, vec!["x"]);
+    draw(cx, window);
+    assert!(element(cx, window, "agent-row-claude:a"));
+    assert!(!element(cx, window, "agent-card-claude:a"));
+
+    click(cx, window, "agents-layout-kanban");
+    assert_eq!(load_prefs(Some(&path)).layout.as_deref(), Some("kanban"));
+    with_view(cx, window, &view, |v, _, cx| {
+        v.set_hidden(HashSet::from(["y".to_string()]), cx)
+    });
+    let stored = load_prefs(Some(&path));
+    assert_eq!(stored.layout.as_deref(), Some("kanban"));
+    assert_eq!(stored.hidden_projects, vec!["y"]);
+}
+
+#[gpui_kit::test]
+fn an_unknown_stored_layout_is_ignored(cx: &mut TestAppContext) {
+    let _ = cx;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("agents-board.json");
+    std::fs::write(&path, r#"{"hiddenProjects":["a"],"layout":"grid"}"#).unwrap();
+    let prefs = load_prefs(Some(&path));
+    assert_eq!(prefs.hidden_projects, vec!["a"]);
+    assert_eq!(prefs.layout.as_deref().and_then(Layout::parse), None);
+}
+
+#[gpui_kit::test]
+fn tabs_count_every_column_and_filter_the_rows(cx: &mut TestAppContext) {
+    let (_, window, view) = list_open(cx);
+    let counts = read(cx, &view, |v| {
+        tab_counts(&v.data.as_ref().unwrap().runs, &v.needs_you, &v.hidden)
+    });
+    assert_eq!(counts, [4, 1, 1, 1, 1, 1], "Open, then each column");
+    assert_eq!(read(cx, &view, |v| v.list_tab), ListTab::Open);
+    assert_eq!(
+        rows(cx, &view),
+        ["a", "b", "c", "d"],
+        "Open leaves Done out"
+    );
+    for (tab, id, expect) in [
+        ("needs-you", "a", ["a"]),
+        ("running", "b", ["b"]),
+        ("idle", "c", ["c"]),
+        ("resumable", "d", ["d"]),
+        ("done", "e", ["e"]),
+    ] {
+        click(cx, window, &format!("agents-tab-{tab}"));
+        assert_eq!(rows(cx, &view), expect, "{tab}");
+        draw(cx, window);
+        assert!(
+            element(cx, window, &format!("agent-row-claude:{id}")),
+            "{tab}"
+        );
+    }
+    click(cx, window, "agents-tab-open");
+    assert_eq!(rows(cx, &view).len(), 4);
+}
+
+#[gpui_kit::test]
+fn each_sort_header_orders_rows_and_a_second_click_reverses(cx: &mut TestAppContext) {
+    let (_, window, view) = list_open(cx);
+    // Default: column urgency, then newest.
+    assert_eq!(rows(cx, &view), ["a", "b", "c", "d"]);
+    click(cx, window, "agents-sort-project");
+    assert_eq!(
+        rows(cx, &view),
+        ["c", "a", "d", "b"],
+        "api (newest first), cli, web"
+    );
+    assert_eq!(read(cx, &view, |v| v.list_sort.key), SortKey::Project);
+    click(cx, window, "agents-sort-project");
+    assert_eq!(rows(cx, &view), ["b", "d", "a", "c"]);
+    click(cx, window, "agents-sort-updated");
+    assert_eq!(rows(cx, &view), ["d", "c", "b", "a"], "newest first");
+    click(cx, window, "agents-sort-updated");
+    assert_eq!(rows(cx, &view), ["a", "b", "c", "d"], "oldest first");
+    click(cx, window, "agents-sort-status");
+    assert_eq!(rows(cx, &view), ["a", "b", "c", "d"]);
+    click(cx, window, "agents-sort-status");
+    assert_eq!(rows(cx, &view), ["d", "c", "b", "a"]);
+    draw(cx, window);
+}
+
+#[gpui_kit::test]
+fn projects_headless_and_stale_filters_apply_to_the_list(cx: &mut TestAppContext) {
+    let (fake, window, view) = list_open(cx);
+    with_view(cx, window, &view, |v, _, cx| {
+        v.set_hidden(HashSet::from(["api".to_string()]), cx)
+    });
+    assert_eq!(rows(cx, &view), ["b", "d"]);
+    let counts = read(cx, &view, |v| {
+        tab_counts(&v.data.as_ref().unwrap().runs, &v.needs_you, &v.hidden)
+    });
+    assert_eq!(counts[0], 2, "tab counts follow the Projects filter");
+    with_view(cx, window, &view, |v, _, cx| {
+        v.set_hidden(HashSet::new(), cx)
+    });
+
+    let mut with_headless = five();
+    with_headless.push(run("claude:h", "cli", |r| {
+        r.headless = true;
+        r.updated_at = at(13);
+    }));
+    fake.on_get(&list_path(true, false), response(with_headless.clone()));
+    click(cx, window, "toggle-headless");
+    cx.run_until_parked();
+    assert!(rows(cx, &view).contains(&"h".to_string()));
+
+    let mut with_stale = with_headless;
+    with_stale.push(run("claude:s", "cli", |r| {
+        r.stale = true;
+        r.updated_at = at(1);
+    }));
+    fake.on_get(&list_path(true, true), response(with_stale));
+    click(cx, window, "toggle-stale");
+    cx.run_until_parked();
+    assert!(rows(cx, &view).contains(&"s".to_string()));
+    draw(cx, window);
+}
+
+#[gpui_kit::test]
+fn a_row_click_opens_the_pane_and_the_row_button_opens_the_terminal(cx: &mut TestAppContext) {
+    let (fake, window, view) = list_open(cx);
+    let a = five().remove(0);
+    fake.on_get(&run_path("claude:a"), with_map(&a));
+    click(cx, window, "agent-row-claude:a");
+    cx.run_until_parked();
+    assert_eq!(
+        read(cx, &view, |v| v.inspected.clone()).as_deref(),
+        Some("claude:a")
+    );
+    assert_eq!(fake.sent_to(Method::Get, &run_path("claude:a")).len(), 1);
+    draw(cx, window);
+
+    fake.on_post(
+        &open_path("claude:c"),
+        serde_json::json!({"action": "focused", "detail": "iTerm2"}),
+    );
+    click(cx, window, "agent-row-iterm-claude:c");
+    cx.run_until_parked();
+    assert_eq!(fake.sent_to(Method::Post, &open_path("claude:c")).len(), 1);
+    assert_eq!(
+        read(cx, &view, |v| v.inspected.clone()).as_deref(),
+        Some("claude:a"),
+        "the button does not open the pane"
+    );
+}
+
+#[gpui_kit::test]
+fn arrows_move_the_selection_and_enter_opens_the_pane(cx: &mut TestAppContext) {
+    let (fake, window, view) = list_open(cx);
+    let selected = |cx: &mut TestAppContext| read(cx, &view, |v| v.list_selected.clone());
+    assert_eq!(selected(cx), None);
+    press(cx, window, "down");
+    assert_eq!(selected(cx).as_deref(), Some("claude:a"));
+    press(cx, window, "down");
+    press(cx, window, "down");
+    assert_eq!(selected(cx).as_deref(), Some("claude:c"));
+    press(cx, window, "up");
+    assert_eq!(selected(cx).as_deref(), Some("claude:b"));
+    press(cx, window, "up");
+    press(cx, window, "up");
+    assert_eq!(
+        selected(cx).as_deref(),
+        Some("claude:a"),
+        "clamped at the top"
+    );
+    for _ in 0..6 {
+        press(cx, window, "down");
+    }
+    assert_eq!(
+        selected(cx).as_deref(),
+        Some("claude:d"),
+        "clamped at the bottom"
+    );
+
+    assert_eq!(read(cx, &view, |v| v.inspected.clone()), None);
+    fake.on_get(&run_path("claude:d"), with_map(&five().remove(3)));
+    press(cx, window, "enter");
+    cx.run_until_parked();
+    assert_eq!(
+        read(cx, &view, |v| v.inspected.clone()).as_deref(),
+        Some("claude:d")
+    );
+    press(cx, window, "enter");
+    assert_eq!(
+        read(cx, &view, |v| v.inspected.clone()).as_deref(),
+        Some("claude:d"),
+        "Enter on the shown run keeps the pane open"
+    );
+}
+
+#[gpui_kit::test]
+fn the_selection_survives_a_poll(cx: &mut TestAppContext) {
+    let (_, window, view) = list_open(cx);
+    press(cx, window, "down");
+    press(cx, window, "down");
+    cx.executor().advance_clock(POLL_EVERY);
+    cx.run_until_parked();
+    draw(cx, window);
+    assert_eq!(
+        read(cx, &view, |v| v.list_selected.clone()).as_deref(),
+        Some("claude:b")
+    );
+    assert_eq!(read(cx, &view, |v| v.layout), Layout::List);
+}
+
+#[gpui_kit::test]
+fn select_mode_toggles_rows_for_gather(cx: &mut TestAppContext) {
+    let (_, window, view) = list_open(cx);
+    click(cx, window, "agents-select");
+    draw(cx, window);
+    click(cx, window, "agent-row-claude:a");
+    click(cx, window, "agent-row-claude:c");
+    assert_eq!(
+        read(cx, &view, |v| v.selected.clone()),
+        vec!["claude:a", "claude:c"]
+    );
+    click(cx, window, "agent-row-claude:a");
+    assert_eq!(read(cx, &view, |v| v.selected.clone()), vec!["claude:c"]);
+    assert_eq!(
+        read(cx, &view, |v| v.inspected.clone()),
+        None,
+        "no pane in select mode"
+    );
+}
+
+#[gpui_kit::test]
+fn an_empty_tab_and_a_failed_first_load_show_their_states(cx: &mut TestAppContext) {
+    let (_, window, view) = list_open(cx);
+    with_view(cx, window, &view, |v, _, cx| {
+        v.set_hidden(
+            ["api", "web", "cli"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            cx,
+        )
+    });
+    draw(cx, window);
+    assert!(rows(cx, &view).is_empty());
+
+    let fake = Arc::new(FakeKernel::new());
+    fake.fail(Method::Get, &list_default(), 500, "500: boom");
+    let (window, _) = open(cx, &fake);
+    cx.run_until_parked();
+    click(cx, window, "agents-layout-list");
+    draw(cx, window);
+    assert!(element(cx, window, "retry"));
+}

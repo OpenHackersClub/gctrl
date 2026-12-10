@@ -22,6 +22,7 @@ mod filter;
 mod gather;
 pub mod graph;
 pub mod lanes;
+pub mod list;
 mod pane;
 pub mod search;
 
@@ -40,7 +41,8 @@ use gather::GatherDialog;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable, ListAlignment,
-    ListState, ParentElement as _, Render, SharedString, Task, WeakEntity, Window, px,
+    ListState, ParentElement as _, Render, SharedString, Task, UniformListScrollHandle, WeakEntity,
+    Window, px,
 };
 use graph::{Graphs, Page};
 use lanes::{
@@ -48,6 +50,7 @@ use lanes::{
     gather_result_message, needs_you_session_ids, open_error_message, open_result_message,
     project_options,
 };
+use list::{Layout, ListTab, Sort};
 use pane::Pane;
 use search::SessionSearch;
 use serde::{Deserialize, Serialize};
@@ -67,13 +70,16 @@ pub const VIRTUAL_LANE_RUNS: usize = 200;
 const PREFS_FILE: &str = "agents-board.json";
 
 /// The view's stored preferences: the SPA's `gctrl.agents.hiddenProjects`
-/// and the page (`"board"`, `"network"` or `"tasks"`).
+/// the page (`"board"`, `"network"` or `"tasks"`) and the board layout
+/// (`"kanban"` or `"list"`).
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Prefs {
     #[serde(default, rename = "hiddenProjects")]
     hidden_projects: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     view: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    layout: Option<String>,
 }
 
 fn prefs_path() -> Option<PathBuf> {
@@ -109,6 +115,12 @@ pub struct AgentsView {
     window: AnyWindowHandle,
     page: Page,
     graphs: Graphs,
+    layout: Layout,
+    list_tab: ListTab,
+    list_sort: Sort,
+    /// The list row the keyboard selection is on.
+    list_selected: Option<String>,
+    list_scroll: UniformListScrollHandle,
     include_headless: bool,
     include_stale: bool,
     show_done: bool,
@@ -156,6 +168,11 @@ impl AgentsView {
             .as_deref()
             .and_then(Page::parse)
             .unwrap_or_default();
+        let layout = stored
+            .layout
+            .as_deref()
+            .and_then(Layout::parse)
+            .unwrap_or_default();
         let hidden = stored.hidden_projects.into_iter().collect();
         let board = cx.weak_entity();
         let filter = cx.new(|cx| ProjectFilter::new(board, window, cx));
@@ -165,6 +182,11 @@ impl AgentsView {
             window: window.window_handle(),
             page,
             graphs: Graphs::new(window, cx),
+            layout,
+            list_tab: ListTab::default(),
+            list_sort: Sort::default(),
+            list_selected: None,
+            list_scroll: UniformListScrollHandle::new(),
             include_headless: false,
             include_stale: false,
             show_done: false,
@@ -355,7 +377,7 @@ impl AgentsView {
         cx.notify();
     }
 
-    /// Store the hidden projects and the page.
+    /// Store the hidden projects, the page and the layout.
     fn save_prefs(&self) {
         let Some(path) = &self.prefs else { return };
         let mut hidden_projects: Vec<String> = self.hidden.iter().cloned().collect();
@@ -363,6 +385,7 @@ impl AgentsView {
         let prefs = Prefs {
             hidden_projects,
             view: Some(self.page.key().to_string()),
+            layout: Some(self.layout.key().to_string()),
         };
         let write = path
             .parent()
