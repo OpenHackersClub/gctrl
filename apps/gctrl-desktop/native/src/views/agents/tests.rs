@@ -1943,17 +1943,6 @@ fn typing_after_a_toolbar_click_opens_the_search_but_not_in_the_projects_filter(
 
 use super::list::{Layout, ListTab, SortKey, tab_counts};
 
-fn element(cx: &mut TestAppContext, window: Window_, id: &str) -> bool {
-    let id = gpui_kit::ElementId::Name(SharedString::from(id.to_string()));
-    cx.update_window(window.into(), |_, window, _| window.try_find(id).is_some())
-        .unwrap()
-}
-
-fn press(cx: &mut TestAppContext, window: Window_, key: &'static str) {
-    cx.update_window(window.into(), |_, window, cx| window.press(key, cx))
-        .unwrap();
-}
-
 fn at(hour: u32) -> String {
     format!("2026-12-01T{hour:02}:00:00Z")
 }
