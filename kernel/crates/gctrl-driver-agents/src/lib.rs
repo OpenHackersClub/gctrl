@@ -8,6 +8,8 @@
 //! - [`claude`], [`codex`], [`hermes`], [`pi`] are the harness adapters.
 //! - [`procs`] probes the process table for liveness and ttys.
 //! - [`project`] maps a cwd to a project key, worktree name and checkout.
+//! - [`network`] and [`tasks`] build the agent network and one run's task
+//!   graph from Claude Code transcripts and session maps.
 //! - [`index`] assembles runs; [`gather`] moves runs into one terminal
 //!   window; [`start`] lists the projects a new run can start in and writes
 //!   its first prompt; [`routes`] serves `/api/agents/*`.
@@ -16,6 +18,7 @@
 //! `gctrl-mac-comm`.
 
 pub mod adapter;
+pub mod captures;
 pub mod claude;
 pub mod codex;
 pub mod gather;
@@ -26,6 +29,7 @@ pub mod jsonl;
 pub mod kernel_maps;
 pub mod map_store;
 pub mod model;
+pub mod network;
 pub mod pi;
 pub mod procs;
 pub mod project;
@@ -33,6 +37,7 @@ pub mod routes;
 pub mod session_map;
 pub mod sqlite_ro;
 pub mod start;
+pub mod tasks;
 pub mod text;
 
 pub use index::{AgentIndex, ListOptions, Paths};

@@ -1,17 +1,20 @@
 //! In-memory index of agent runs, rebuilt from the harness adapters.
 
 use crate::adapter::{Adapter, RunRecord, ScanCtx};
+use crate::captures::{read_image, NewPost, Store};
 use crate::claude::ClaudeAdapter;
 use crate::codex::CodexAdapter;
 use crate::hermes::HermesAdapter;
 use crate::kernel_maps::{valid_native_id, KernelMaps, MapUpdate, NATIVE_ID_PATTERN};
 use crate::model::{
-    AgentRun, Harness, Hidden, ListResponse, LiveInfo, LiveStatus, MapRef, RunLinks, RunState,
-    SessionMap,
+    AgentRun, GraphResponse, Harness, Hidden, ListResponse, LiveInfo, LiveStatus, MapRef, RunLinks,
+    RunState, SessionMap, TaskGraph,
 };
+use crate::network::{build_graph, registry_pids, Directory, Network};
 use crate::pi::PiAdapter;
 use crate::procs;
 use crate::project::Resolver;
+use crate::tasks::{subagent_dir, transcript_path, valid_agent_id, TaskCache};
 use chrono::{DateTime, SecondsFormat, Utc};
 use gctrl_mac_comm::launch::{shell_command, LaunchRequest};
 use gctrl_mac_comm::CommError;
@@ -42,6 +45,8 @@ pub struct Paths {
     pub maps_dir: PathBuf,
     /// Where `POST /api/agents` writes first prompts for the shell to read.
     pub prompts_dir: PathBuf,
+    /// Where captures posted to `POST /api/agents/captures` are kept.
+    pub captures_dir: PathBuf,
 }
 
 impl Paths {
@@ -53,6 +58,7 @@ impl Paths {
             pi_sessions: home.join(".pi").join("agent").join("sessions"),
             maps_dir: home.join(".gctrl").join("agent-maps"),
             prompts_dir: home.join(".gctrl").join("agent-prompts"),
+            captures_dir: home.join(".gctrl").join("agent-captures"),
         }
     }
 
@@ -63,6 +69,7 @@ impl Paths {
         if let Some(data) = dirs::data_dir() {
             p.maps_dir = data.join("gctrl").join("agent-maps");
             p.prompts_dir = data.join("gctrl").join("agent-prompts");
+            p.captures_dir = data.join("gctrl").join("agent-captures");
         }
         let env = |k: &str| {
             std::env::var_os(k)
@@ -134,6 +141,10 @@ pub struct AgentIndex {
     /// Gather windows whose initial shell no run has used yet.
     fresh_windows: Mutex<std::collections::HashSet<i64>>,
     peer_pid: PeerPid,
+    home: PathBuf,
+    network: Network,
+    task_cache: TaskCache,
+    captures: Store,
 }
 
 #[derive(Default)]
@@ -282,6 +293,7 @@ impl AgentIndex {
         let reported = KernelMaps::open(paths.maps_dir.clone());
         let mut index = Self::with_parts(paths.adapters(), paths.home.clone(), reported);
         index.prompts_dir = paths.prompts_dir;
+        index.captures = Store::new(paths.captures_dir);
         index
     }
 
@@ -301,13 +313,17 @@ impl AgentIndex {
             prompts_dir: home.join(".gctrl").join("agent-prompts"),
             inner: Mutex::new(Inner {
                 adapters,
-                resolver: Resolver::new(home),
+                resolver: Resolver::new(home.clone()),
                 runs: Vec::new(),
                 refreshed: None,
             }),
             operations: Mutex::new(Operations::default()),
             fresh_windows: Mutex::new(std::collections::HashSet::new()),
             peer_pid: procs::tcp_peer_pid,
+            network: Network::new(home.clone()),
+            task_cache: TaskCache::default(),
+            captures: Store::new(home.join(".gctrl").join("agent-captures")),
+            home,
         }
     }
 
@@ -376,6 +392,80 @@ impl AgentIndex {
         let map = self.reported.update(id, upd)?;
         self.inner.lock().expect("agent index lock").refreshed = None;
         Ok(map)
+    }
+
+    /// The agent network over `runs`. The first call starts the full
+    /// transcript scan in the background and answers with the edges found
+    /// so far (`complete` false).
+    pub fn graph(&self, runs: &[AgentRun], now: DateTime<Utc>) -> GraphResponse {
+        let msgs = self.network.messages();
+        let pids = registry_pids(&self.home);
+        build_graph(runs, &msgs, &pids, now)
+    }
+
+    /// The task graph of run `id` in `runs`, or None for an unknown id.
+    pub fn task_graph(&self, runs: &[AgentRun], id: &str) -> Option<TaskGraph> {
+        let run = runs.iter().find(|r| r.id == id)?;
+        let pids = registry_pids(&self.home);
+        let dir = Directory::new(runs, &pids);
+        let posted = self.captures.list(id, Utc::now());
+        Some(
+            self.task_cache
+                .graph(run, &dir, &self.network.peek(), &self.home, &posted),
+        )
+    }
+
+    /// The media type and bytes of capture `capture` of run `id`, when the
+    /// run's task graph lists it.
+    pub fn capture_image(
+        &self,
+        runs: &[AgentRun],
+        id: &str,
+        capture: &str,
+    ) -> Option<(String, Vec<u8>)> {
+        let graph = self.task_graph(runs, id)?;
+        graph.captures.iter().find(|c| c.id == capture)?;
+        if capture.starts_with("p.") {
+            return self.captures.read(id, capture);
+        }
+        let mut parts = capture.strip_prefix("t.")?.split('.');
+        let (file, offset, n) = (parts.next()?, parts.next()?, parts.next()?);
+        let main = transcript_path(&self.home, id)?;
+        let path = match file {
+            "main" => main,
+            agent if valid_agent_id(agent) => {
+                subagent_dir(&main).join(format!("agent-{agent}.jsonl"))
+            }
+            _ => return None,
+        };
+        read_image(&path, offset.parse().ok()?, n.parse().ok()?)
+    }
+
+    /// Store a capture posted for run `id`. Returns the stored capture's id,
+    /// the graph node it belongs to, and whether it is new.
+    pub fn post_capture(
+        &self,
+        runs: &[AgentRun],
+        id: &str,
+        post: NewPost<'_>,
+    ) -> std::io::Result<(String, String, bool)> {
+        let now = Utc::now();
+        self.captures.prune_all(now);
+        let current = runs
+            .iter()
+            .find(|r| r.id == id)
+            .and_then(|r| r.progress.as_ref())
+            .and_then(|p| p.current_step.clone());
+        let post = NewPost {
+            step: post.step.or(current.as_deref()),
+            ..post
+        };
+        let (entry, created) = self.captures.add(id, post, now)?;
+        let node = self
+            .task_graph(runs, id)
+            .and_then(|g| g.captures.into_iter().find(|c| c.id == entry.id))
+            .map_or_else(|| "goal".to_string(), |c| c.node);
+        Ok((entry.id, node, created))
     }
 
     /// Apply the default filters and count what they hide.

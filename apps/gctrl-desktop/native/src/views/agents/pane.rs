@@ -213,6 +213,7 @@ impl AgentsView {
         ));
 
         let open_id = run.id.clone();
+        let graph_id = run.id.clone();
         let header = v_flex()
             .gap_2()
             .px_4()
@@ -280,6 +281,16 @@ impl AgentsView {
                             }))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.open_run(&open_id, window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("pane-task-graph")
+                            .label("Task graph")
+                            .outline()
+                            .small()
+                            .tooltip("Show this run's goal, steps, tasks, sub-agents and peers")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.show_task_graph(&graph_id, window, cx)
                             })),
                     )
                     .child(

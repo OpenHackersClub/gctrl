@@ -152,12 +152,30 @@ impl std::error::Error for KernelError {}
 
 pub type KernelResult<T> = Result<T, KernelError>;
 
+/// Largest binary body [`KernelClient::send_bytes`] reads.
+pub const BYTES_LIMIT: u64 = 32 * 1024 * 1024;
+
+/// A binary response: the bytes and the `Content-Type` that came with them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawBody {
+    pub content_type: String,
+    pub bytes: Vec<u8>,
+}
+
 /// A line-oriented body for SSE.
 pub type StreamBody = Box<dyn BufRead + Send>;
 
 pub trait KernelClient: Send + Sync + 'static {
     /// Send one request and return the decoded JSON body (`Null` when empty).
     fn send(&self, req: Request) -> KernelResult<serde_json::Value>;
+
+    /// Send a `GET` and return the body as bytes, for routes that answer
+    /// with a file rather than JSON.
+    fn send_bytes(&self, _req: Request) -> KernelResult<RawBody> {
+        Err(KernelError::Unreachable(
+            "this client does not read binary responses".into(),
+        ))
+    }
 
     /// Open a long-lived `GET` whose body is read line by line (SSE).
     fn stream(&self, path: &str, last_event_id: Option<&str>) -> KernelResult<StreamBody>;
@@ -290,6 +308,38 @@ impl HttpKernel {
         serde_json::from_str(&text).map_err(|e| KernelError::Decode(e.to_string()))
     }
 
+    fn bytes_with(&self, req: Request, token: Option<&str>) -> KernelResult<RawBody> {
+        let mut resp = with_token(self.agent.get(self.url(&req.path)), token)
+            .config()
+            .timeout_global(Some(req.timeout))
+            .build()
+            .call()
+            .map_err(unreachable)?;
+        let status = resp.status().as_u16();
+        let content_type = resp
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
+        let bytes = resp
+            .body_mut()
+            .with_config()
+            .limit(BYTES_LIMIT)
+            .read_to_vec()
+            .map_err(unreachable)?;
+        if !(200..300).contains(&status) {
+            return Err(KernelError::Status {
+                status,
+                body: String::from_utf8_lossy(&bytes).into_owned(),
+            });
+        }
+        Ok(RawBody {
+            content_type,
+            bytes,
+        })
+    }
+
     fn stream_with(
         &self,
         path: &str,
@@ -334,6 +384,12 @@ impl KernelClient for HttpKernel {
     fn send(&self, req: Request) -> KernelResult<serde_json::Value> {
         let token = self.token_for(&req)?;
         let result = self.send_with(req, token.as_deref());
+        self.after(result)
+    }
+
+    fn send_bytes(&self, req: Request) -> KernelResult<RawBody> {
+        let token = self.token_for(&req)?;
+        let result = self.bytes_with(req, token.as_deref());
         self.after(result)
     }
 
@@ -453,6 +509,23 @@ mod tests {
         // One proof for both requests, and a fresh one for the stream.
         assert_eq!(proof_requests(&server), 2);
         assert_eq!(seen.len(), 5);
+    }
+
+    #[test]
+    fn send_bytes_returns_the_body_unparsed_with_the_token() {
+        let server = stub(Some(TOKEN), 200);
+        let k = kernel(&server);
+        let raw = k.send_bytes(Request::get("/api/secret")).unwrap();
+        assert_eq!(raw.bytes, br#"{"ok":true}"#);
+        assert!(server.seen().iter().any(|r| {
+            r.path == "/api/secret"
+                && r.authorization.as_deref() == Some(&format!("Bearer {TOKEN}"))
+        }));
+        let bad = stub(Some(TOKEN), 404);
+        let err = kernel(&bad)
+            .send_bytes(Request::get("/api/secret"))
+            .unwrap_err();
+        assert_eq!(err.status(), Some(404));
     }
 
     #[test]

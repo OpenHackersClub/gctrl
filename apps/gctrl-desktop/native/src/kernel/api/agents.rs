@@ -4,12 +4,14 @@
 //! `vault/specs/architecture/apps/agent-panel.md` § HTTP API.
 
 use crate::kernel::client::AGENTS_READ_TIMEOUT;
+use crate::kernel::client::RawBody;
 use crate::kernel::{KernelClient, KernelExt, KernelResult, Request, encode};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 pub const LIST_PATH: &str = "/api/agents";
 pub const GATHER_PATH: &str = "/api/agents/gather";
+pub const GRAPH_PATH: &str = "/api/agents/graph";
 pub const SPACES_PATH: &str = "/api/macos/spaces";
 /// Pending, actionable inbox requests, as the SPA's `useAgents` asks for them.
 pub const PENDING_REQUESTS_PATH: &str =
@@ -270,6 +272,135 @@ pub struct AgentRunsResponse {
     pub gather_queue: Vec<String>,
 }
 
+/// An agent a hand-off names that matches no run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GraphAgent {
+    pub id: String,
+    pub label: String,
+}
+
+/// One aggregated link between two runs, or from a run to an agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GraphEdge {
+    pub from: String,
+    pub to: String,
+    /// `message` or `handoff`.
+    pub kind: String,
+    #[serde(default)]
+    pub count: u32,
+    #[serde(default)]
+    pub first_at: Option<String>,
+    #[serde(default)]
+    pub last_at: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+}
+
+fn complete_default() -> bool {
+    true
+}
+
+/// `GET /api/agents/graph`: the agent network (agent-panel.md § Agent
+/// network). `complete` is false while the first transcript scan runs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GraphResponse {
+    #[serde(default)]
+    pub generated_at: String,
+    #[serde(default = "complete_default")]
+    pub complete: bool,
+    #[serde(default)]
+    pub runs: Vec<AgentRun>,
+    #[serde(default)]
+    pub agents: Vec<GraphAgent>,
+    #[serde(default)]
+    pub edges: Vec<GraphEdge>,
+    #[serde(default)]
+    pub unresolved: u32,
+}
+
+/// One node of a run's task graph. Every field but `id`, `kind` and `label`
+/// is optional.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskNode {
+    pub id: String,
+    /// `goal`, `step`, `task`, `subagent`, `peer`, `handoff` or `ref`.
+    pub kind: String,
+    pub label: String,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub at: Option<String>,
+    #[serde(default)]
+    pub done_at: Option<String>,
+    /// A `peer` node's run id.
+    #[serde(default)]
+    pub run: Option<String>,
+    /// A `ref` node's link.
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskEdge {
+    pub from: String,
+    pub to: String,
+    /// `step`, `next`, `blocks`, `spawned`, `message`, `task`, `handoff`
+    /// or `ref`.
+    pub kind: String,
+}
+
+/// An image a run produced, listed on the node it belongs to (agent-panel.md
+/// § Captures).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Capture {
+    pub id: String,
+    /// The task-graph node the capture belongs to.
+    pub node: String,
+    /// `transcript` or `posted`.
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub caption: Option<String>,
+    /// `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
+    #[serde(default)]
+    pub media_type: String,
+    #[serde(default)]
+    pub at: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Truncated {
+    #[serde(default)]
+    pub tasks: u32,
+    #[serde(default)]
+    pub subagents: u32,
+    #[serde(default)]
+    pub captures: u32,
+}
+
+/// `GET /api/agents/{id}/tasks`: one run's task graph (agent-panel.md
+/// § Task graph).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TasksResponse {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default = "complete_default")]
+    pub complete: bool,
+    #[serde(default)]
+    pub nodes: Vec<TaskNode>,
+    #[serde(default)]
+    pub edges: Vec<TaskEdge>,
+    /// Newest first. A kernel that predates captures omits it.
+    #[serde(default)]
+    pub captures: Vec<Capture>,
+    #[serde(default)]
+    pub truncated: Truncated,
+}
+
 /// `POST /api/agents/{id}/open` and `/approve`. `action` is `focused`,
 /// `launched`, `typed` or `none`, prefixed `would_` on a dry run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -356,6 +487,14 @@ pub fn run_path(id: &str) -> String {
     format!("{LIST_PATH}/{}", encode(id))
 }
 
+pub fn tasks_path(id: &str) -> String {
+    format!("{}/tasks", run_path(id))
+}
+
+pub fn capture_path(run_id: &str, capture_id: &str) -> String {
+    format!("{}/captures/{}", run_path(run_id), encode(capture_id))
+}
+
 pub fn open_path(id: &str) -> String {
     format!("{}/open", run_path(id))
 }
@@ -385,6 +524,23 @@ pub fn list(
 /// same index as the list, so it takes the list's timeout.
 pub fn get(k: &dyn KernelClient, id: &str) -> KernelResult<AgentRun> {
     k.call(Request::get(run_path(id)).timeout(AGENTS_READ_TIMEOUT))
+}
+
+/// `GET /api/agents/graph`: the agent network. The first call starts the
+/// kernel's transcript scan, so an early answer can be incomplete.
+pub fn graph(k: &dyn KernelClient) -> KernelResult<GraphResponse> {
+    k.call(Request::get(GRAPH_PATH).timeout(AGENTS_READ_TIMEOUT))
+}
+
+/// `GET /api/agents/{id}/tasks`: one run's task graph; 404 for an unknown id.
+pub fn tasks(k: &dyn KernelClient, id: &str) -> KernelResult<TasksResponse> {
+    k.call(Request::get(tasks_path(id)).timeout(AGENTS_READ_TIMEOUT))
+}
+
+/// `GET /api/agents/{id}/captures/{capture}`: one capture's image and its
+/// `Content-Type`; 404 when the run's task graph lists no such capture.
+pub fn capture(k: &dyn KernelClient, run_id: &str, capture_id: &str) -> KernelResult<RawBody> {
+    k.send_bytes(Request::get(capture_path(run_id, capture_id)).timeout(AGENTS_READ_TIMEOUT))
 }
 
 /// `POST /api/agents/{id}/open`: focus the live pane, or resume the run in
@@ -447,6 +603,55 @@ mod tests {
         assert_eq!(open_path("codex:x"), "/api/agents/codex%3Ax/open");
         assert_eq!(approve_path("pi:y"), "/api/agents/pi%3Ay/approve");
         assert_eq!(switch_space_path(7), "/api/macos/spaces/7/switch");
+        assert_eq!(tasks_path("claude:abc"), "/api/agents/claude%3Aabc/tasks");
+    }
+
+    #[test]
+    fn graph_and_task_responses_decode_the_documented_shapes() {
+        let graph: GraphResponse = serde_json::from_value(serde_json::json!({
+            "generated_at": "2026-12-10T09:00:00Z",
+            "complete": false,
+            "runs": [],
+            "agents": [{"id": "who:codex", "label": "codex"}],
+            "edges": [{"from": "claude:a", "to": "who:codex", "kind": "handoff",
+                       "count": 1, "last_at": "2026-12-10T08:00:00Z"}],
+            "unresolved": 3
+        }))
+        .unwrap();
+        assert!(!graph.complete);
+        assert_eq!(graph.edges[0].count, 1);
+        assert_eq!(graph.edges[0].summary, None);
+
+        let tasks: TasksResponse = serde_json::from_value(serde_json::json!({
+            "id": "claude:a",
+            "nodes": [{"id": "goal", "kind": "goal", "label": "G"}],
+            "edges": [{"from": "goal", "to": "goal", "kind": "step"}]
+        }))
+        .unwrap();
+        assert!(tasks.complete, "a response without the flag is complete");
+        assert_eq!(tasks.truncated, Truncated::default());
+        assert!(tasks.captures.is_empty(), "an older kernel has no captures");
+
+        let with: TasksResponse = serde_json::from_value(serde_json::json!({
+            "id": "claude:a",
+            "nodes": [],
+            "edges": [],
+            "captures": [
+                {"id": "p.3f9c", "node": "step:1", "source": "posted", "label": "a.gif",
+                 "caption": "Typing", "media_type": "image/gif", "at": "2026-12-10T08:16:00Z"},
+                {"id": "t.main.1.0", "node": "goal", "label": "b.png", "media_type": "image/png"}
+            ],
+            "truncated": {"tasks": 0, "subagents": 0, "captures": 4}
+        }))
+        .unwrap();
+        assert_eq!(with.captures.len(), 2);
+        assert_eq!(with.captures[0].caption.as_deref(), Some("Typing"));
+        assert_eq!(with.captures[1].caption, None);
+        assert_eq!(with.truncated.captures, 4);
+        assert_eq!(
+            capture_path("claude:a", "t.main.1.0"),
+            "/api/agents/claude%3Aa/captures/t.main.1.0"
+        );
     }
 
     #[test]

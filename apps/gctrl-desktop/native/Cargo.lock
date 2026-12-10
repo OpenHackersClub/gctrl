@@ -2235,6 +2235,7 @@ dependencies = [
  "getrandom 0.3.4",
  "gpui-kit",
  "hmac",
+ "image",
  "libc",
  "log",
  "muda",

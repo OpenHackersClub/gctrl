@@ -1,6 +1,7 @@
 //! The page: toolbar, column headers, lanes, cards and lane links. Ports the
 //! layout of the SPA's `AgentsPage`, `AgentRunCard` and `LaneLinks`.
 
+use super::graph::{self, Page};
 use super::lanes::{
     Column, Lane, LaneLink, LinkKind, card_goal, card_headline, card_progress, format_usage,
     lane_summary,
@@ -39,7 +40,7 @@ fn color(hex: u32) -> Hsla {
 }
 
 /// Column header accent.
-fn column_accent(c: Column) -> Hsla {
+pub(super) fn column_accent(c: Column) -> Hsla {
     match c {
         Column::NeedsYou => color(0xf43f5e),
         Column::Running => color(0xf59e0b),
@@ -102,6 +103,10 @@ impl AgentsView {
             .key_context("AgentsBoard")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                if this.viewer_key(e.keystroke.key.as_str(), cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if e.keystroke.key == "escape" && this.inspected.is_some() {
                     this.close_pane(cx);
                     cx.stop_propagation();
@@ -115,8 +120,8 @@ impl AgentsView {
                     .flex_1()
                     .min_h_0()
                     .items_stretch()
-                    .child(
-                        div()
+                    .child(match self.page {
+                        Page::Board => div()
                             .id("agents-board")
                             .flex_1()
                             .min_w_0()
@@ -124,7 +129,13 @@ impl AgentsView {
                             .overflow_x_scroll()
                             .px_4()
                             .child(self.render_board(cx)),
-                    )
+                        _ => div()
+                            .id("agents-graph")
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(self.render_graph_page(cx)),
+                    })
                     .children(pane),
             )
     }
@@ -162,6 +173,35 @@ impl AgentsView {
         let filter_label = format!("Projects {shown_projects}/{} ▾", self.projects.len());
         let filtered = !self.hidden.is_empty();
 
+        let board = self.page == Page::Board;
+        let network = self.page == Page::Network;
+        let pages = h_flex().children(Page::ALL.into_iter().map(|p| {
+            let button = Button::new(SharedString::from(format!("agents-page-{}", p.key())))
+                .label(p.label())
+                .xsmall();
+            let button = if p == self.page {
+                button.primary()
+            } else {
+                button.outline()
+            };
+            button.on_click(cx.listener(move |this, _, window, cx| this.set_page(p, window, cx)))
+        }));
+        let ranges = h_flex().children([graph::Range::Week, graph::Range::All].into_iter().map(
+            |r| {
+                let (id, label) = match r {
+                    graph::Range::Week => ("agents-range-week", "Last 7 days"),
+                    graph::Range::All => ("agents-range-all", "All time"),
+                };
+                let button = Button::new(id).label(label).xsmall();
+                let button = if r == self.graphs.range {
+                    button.primary()
+                } else {
+                    button.outline()
+                };
+                button.on_click(cx.listener(move |this, _, _, cx| this.set_range(r, cx)))
+            },
+        ));
+
         let select = if self.selecting {
             h_flex()
                 .gap_2()
@@ -198,46 +238,54 @@ impl AgentsView {
             .border_b_1()
             .border_color(hue::zinc(800))
             .text_size(px(11.))
-            .child(
-                Checkbox::new("toggle-headless")
-                    .label("Show headless")
-                    .small()
-                    .checked(self.include_headless)
-                    .on_click(
-                        cx.listener(|this, on: &bool, _, cx| this.set_include_headless(*on, cx)),
-                    ),
-            )
-            .child(
-                Checkbox::new("toggle-stale")
-                    .label("Show stale (7d+)")
-                    .small()
-                    .checked(self.include_stale)
-                    .on_click(
-                        cx.listener(|this, on: &bool, _, cx| this.set_include_stale(*on, cx)),
-                    ),
-            )
-            .when_some(hidden_counts, |this, t| {
-                this.child(div().text_color(hue::zinc(600)).child(t))
+            .child(pages)
+            .when(network, |this| this.child(ranges))
+            .when(!network, |this| {
+                this.child(
+                    Checkbox::new("toggle-headless")
+                        .label("Show headless")
+                        .small()
+                        .checked(self.include_headless)
+                        .on_click(
+                            cx.listener(|this, on: &bool, _, cx| {
+                                this.set_include_headless(*on, cx)
+                            }),
+                        ),
+                )
+                .child(
+                    Checkbox::new("toggle-stale")
+                        .label("Show stale (7d+)")
+                        .small()
+                        .checked(self.include_stale)
+                        .on_click(
+                            cx.listener(|this, on: &bool, _, cx| this.set_include_stale(*on, cx)),
+                        ),
+                )
+                .when_some(hidden_counts, |this, t| {
+                    this.child(div().text_color(hue::zinc(600)).child(t))
+                })
             })
             .child(
                 div()
                     .ml_auto()
                     .text_color(hue::zinc(500))
-                    .child(counts.unwrap_or_default()),
+                    .child(counts.filter(|_| board).unwrap_or_default()),
             )
-            .child(
-                Popover::new("project-filter")
-                    .anchor(Anchor::TopRight)
-                    .trigger(
-                        Button::new("project-filter-button")
-                            .label(filter_label)
-                            .xsmall()
-                            .when(filtered, |b| b.primary())
-                            .when(!filtered, |b| b.outline()),
-                    )
-                    .content(move |_, _, _| filter.clone()),
-            )
-            .child(select)
+            .when(self.page != Page::Tasks, |this| {
+                this.child(
+                    Popover::new("project-filter")
+                        .anchor(Anchor::TopRight)
+                        .trigger(
+                            Button::new("project-filter-button")
+                                .label(filter_label)
+                                .xsmall()
+                                .when(filtered, |b| b.primary())
+                                .when(!filtered, |b| b.outline()),
+                        )
+                        .content(move |_, _, _| filter.clone()),
+                )
+            })
+            .when(board, |this| this.child(select))
             .when_some(
                 self.error.as_ref().filter(|_| self.data.is_some()),
                 |this, e| {

@@ -13,6 +13,8 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 regex = "1"
 memchr = "2"
+sha2 = { workspace = true }
+base64 = { workspace = true }
 rusqlite = { version = "0.31", features = ["bundled"] }
 gctrl-mac-comm = { path = "../gctrl-mac-comm" }
 tempfile = { workspace = true }

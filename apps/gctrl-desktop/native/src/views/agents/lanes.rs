@@ -108,7 +108,7 @@ pub struct LaneLink {
 }
 
 /// Milliseconds since the epoch, or 0 when `iso` does not parse.
-fn millis(iso: &str) -> i64 {
+pub fn millis(iso: &str) -> i64 {
     time::parse(iso).map_or(0, |t| t.timestamp_millis())
 }
 

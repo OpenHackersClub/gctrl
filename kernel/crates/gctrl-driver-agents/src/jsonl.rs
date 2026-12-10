@@ -94,6 +94,32 @@ impl Cursor {
     }
 }
 
+/// Call `f` with the start offset and the text of every complete line of
+/// `path` after byte `from`, reading
+/// through a bounded buffer so a file of any size streams. A trailing line
+/// with no newline is left for the next call. Returns the offset after the
+/// last complete line.
+pub fn for_each_line(
+    path: &Path,
+    from: u64,
+    mut f: impl FnMut(u64, &[u8]),
+) -> std::io::Result<u64> {
+    use std::io::{BufRead, BufReader};
+    let mut reader = BufReader::with_capacity(1 << 20, File::open(path)?);
+    reader.seek(SeekFrom::Start(from))?;
+    let mut offset = from;
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        let n = reader.read_until(b'\n', &mut buf)?;
+        if n == 0 || buf.last() != Some(&b'\n') {
+            return Ok(offset);
+        }
+        f(offset, &buf[..n - 1]);
+        offset += n as u64;
+    }
+}
+
 /// Text of a chat message `content`: a string, or the first `text` block
 /// of an array.
 pub fn message_text(content: &serde_json::Value) -> Option<String> {
@@ -136,6 +162,27 @@ mod tests {
         assert!(u.reset);
         assert_eq!(u.lines, vec![b"z".to_vec()]);
         assert_eq!(u.gap, None);
+    }
+
+    #[test]
+    fn streams_complete_lines_from_an_offset() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("s.jsonl");
+        std::fs::write(&p, "a\nbb\npartial").unwrap();
+        let mut seen = Vec::new();
+        let end = for_each_line(&p, 0, |_, l| seen.push(l.to_vec())).unwrap();
+        assert_eq!(seen, vec![b"a".to_vec(), b"bb".to_vec()]);
+        assert_eq!(end, 5);
+        let mut seen = Vec::new();
+        assert_eq!(
+            for_each_line(&p, 2, |o, l| {
+                assert_eq!(o, 2);
+                seen.push(l.to_vec());
+            })
+            .unwrap(),
+            5
+        );
+        assert_eq!(seen, vec![b"bb".to_vec()]);
     }
 
     #[test]

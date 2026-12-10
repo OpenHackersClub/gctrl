@@ -35,6 +35,8 @@ objc2-service-management = "0.3"
 objc2-io-kit = "0.3"
 futures = "0.3"
 png = "0.18"
+# Capture thumbnails: decode, downscale. Same codecs GPUI decodes with.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 libc = "0.2"
 objc2-core-foundation = "0.3"
 sha2 = "0.10"

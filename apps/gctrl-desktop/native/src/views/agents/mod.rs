@@ -11,10 +11,14 @@
 //!   **Gather N into a Space…** opens the gather dialog.
 //! - The board polls `GET /api/agents` and the pending inbox requests every
 //!   5 s, and keeps its last good data when a poll fails.
+//! - **Board · Network · Tasks** switches the page between the board and the
+//!   two graph views ([`graph`]); the choice persists with the hidden
+//!   projects.
 
 mod board;
 mod filter;
 mod gather;
+pub mod graph;
 pub mod lanes;
 mod pane;
 
@@ -35,6 +39,7 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable, ListAlignment,
     ListState, ParentElement as _, Render, SharedString, Task, WeakEntity, Window, px,
 };
+use graph::{Graphs, Page};
 use lanes::{
     GatherStage, Lane, ProjectOption, Toast, ToastKind, build_lanes, gather_error_message,
     gather_result_message, needs_you_session_ids, open_error_message, open_result_message,
@@ -57,11 +62,14 @@ pub const VIRTUAL_LANE_RUNS: usize = 200;
 /// shows by default.
 const PREFS_FILE: &str = "agents-board.json";
 
-/// The view's stored preferences, the SPA's `gctrl.agents.hiddenProjects`.
+/// The view's stored preferences: the SPA's `gctrl.agents.hiddenProjects`
+/// and the page (`"board"`, `"network"` or `"tasks"`).
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Prefs {
     #[serde(default, rename = "hiddenProjects")]
     hidden_projects: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    view: Option<String>,
 }
 
 fn prefs_path() -> Option<PathBuf> {
@@ -72,10 +80,9 @@ fn prefs_path() -> Option<PathBuf> {
     }
 }
 
-fn load_hidden(path: Option<&PathBuf>) -> HashSet<String> {
+fn load_prefs(path: Option<&PathBuf>) -> Prefs {
     path.and_then(|p| std::fs::read(p).ok())
         .and_then(|b| serde_json::from_slice::<Prefs>(&b).ok())
-        .map(|p| p.hidden_projects.into_iter().collect())
         .unwrap_or_default()
 }
 
@@ -96,6 +103,8 @@ pub struct AgentsView {
     _nav: Nav,
     focus: FocusHandle,
     window: AnyWindowHandle,
+    page: Page,
+    graphs: Graphs,
     include_headless: bool,
     include_stale: bool,
     show_done: bool,
@@ -136,13 +145,21 @@ pub struct AgentsView {
 impl AgentsView {
     pub fn new(nav: Nav, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let prefs = prefs_path();
-        let hidden = load_hidden(prefs.as_ref());
+        let stored = load_prefs(prefs.as_ref());
+        let page = stored
+            .view
+            .as_deref()
+            .and_then(Page::parse)
+            .unwrap_or_default();
+        let hidden = stored.hidden_projects.into_iter().collect();
         let board = cx.weak_entity();
         let filter = cx.new(|cx| ProjectFilter::new(board, window, cx));
         let mut view = Self {
             _nav: nav,
             focus: cx.focus_handle(),
             window: window.window_handle(),
+            page,
+            graphs: Graphs::new(window, cx),
             include_headless: false,
             include_stale: false,
             show_done: false,
@@ -174,10 +191,12 @@ impl AgentsView {
         // The first load starts with the view, so the poll's immediate first
         // tick has nothing to do.
         view.reload(false, cx);
+        view.poll_graph(cx);
         let first = std::cell::Cell::new(true);
         view._poll = kernel::poll(cx, POLL_EVERY, move |this: &mut Self, cx| {
             if !first.replace(false) {
-                this.reload(false, cx)
+                this.reload(false, cx);
+                this.poll_graph(cx);
             }
         });
         view
@@ -227,6 +246,7 @@ impl AgentsView {
             self.rebuild(Utc::now());
         }
         self.refresh_pane(cx);
+        self.ensure_task_selection(cx);
         if changed || recovered || minute(Utc::now()) != self.rendered_minute {
             cx.notify();
         }
@@ -313,24 +333,28 @@ impl AgentsView {
     /// Replace the hidden projects and store them.
     pub fn set_hidden(&mut self, hidden: HashSet<String>, cx: &mut Context<Self>) {
         self.hidden = hidden;
-        if let Some(path) = &self.prefs {
-            let mut list: Vec<String> = self.hidden.iter().cloned().collect();
-            list.sort();
-            let write = path
-                .parent()
-                .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|_| {
-                    let body = serde_json::to_vec_pretty(&Prefs {
-                        hidden_projects: list,
-                    })
-                    .unwrap_or_default();
-                    std::fs::write(path, body)
-                });
-            if let Err(e) = write {
-                log::warn!("agents board: could not store hidden projects: {e}");
-            }
-        }
+        self.save_prefs();
         cx.notify();
+    }
+
+    /// Store the hidden projects and the page.
+    fn save_prefs(&self) {
+        let Some(path) = &self.prefs else { return };
+        let mut hidden_projects: Vec<String> = self.hidden.iter().cloned().collect();
+        hidden_projects.sort();
+        let prefs = Prefs {
+            hidden_projects,
+            view: Some(self.page.key().to_string()),
+        };
+        let write = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|_| {
+                std::fs::write(path, serde_json::to_vec_pretty(&prefs).unwrap_or_default())
+            });
+        if let Err(e) = write {
+            log::warn!("agents board: could not store preferences: {e}");
+        }
     }
 
     fn toggle_lane(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -379,6 +403,14 @@ impl AgentsView {
     pub fn inspect(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.inspected.as_deref() == Some(id) {
             self.close_pane(cx);
+            return;
+        }
+        self.show(id, window, cx);
+    }
+
+    /// Show `id` in the pane; a pane that already shows it stays open.
+    pub fn show(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.inspected.as_deref() == Some(id) {
             return;
         }
         self.inspected = Some(id.to_string());
@@ -608,6 +640,7 @@ impl Render for AgentsView {
         } else {
             self.lane_list.remeasure_items(0..lanes);
         }
+        self.flush_dropped_images(window);
         #[cfg(feature = "bench")]
         bench::on_render(self, window, cx);
         self.render_page(now, window, cx)

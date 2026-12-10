@@ -907,3 +907,857 @@ fn the_projects_popover_hides_and_shows_lanes(cx: &mut TestAppContext) {
         )
     );
 }
+
+// ── Graph pages ──
+
+use super::graph::{Page, Range};
+use crate::kernel::api::agents::{GRAPH_PATH, tasks_path};
+
+/// The element registered as `id` in the last frame, if any.
+fn element(cx: &mut TestAppContext, window: Window_, id: &str) -> bool {
+    let id = gpui_kit::ElementId::Name(SharedString::from(id.to_string()));
+    cx.update_window(window.into(), |_, window, _| window.try_find(id).is_some())
+        .unwrap()
+}
+
+fn page(cx: &mut TestAppContext, view: &Entity<AgentsView>) -> Page {
+    read(cx, view, |v| v.page)
+}
+
+/// A graph with a message from `claude:a` to `claude:b` and a hand-off from
+/// `claude:b` to the agent `who:codex`.
+fn graph_response(complete: bool) -> serde_json::Value {
+    let now = Utc::now().to_rfc3339();
+    serde_json::json!({
+        "generated_at": now,
+        "complete": complete,
+        "runs": [
+            run("claude:a", "api", live_idle),
+            run("claude:b", "web", |_| {}),
+        ],
+        "agents": [{"id": "who:codex", "label": "codex"}],
+        "edges": [
+            {"from": "claude:a", "to": "claude:b", "kind": "message", "count": 12,
+             "first_at": now, "last_at": now, "summary": "Hold publishing"},
+            {"from": "claude:b", "to": "who:codex", "kind": "handoff", "count": 1,
+             "first_at": now, "last_at": now, "summary": "Review the migration"}
+        ],
+        "unresolved": 2
+    })
+}
+
+fn task_graph(id: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id,
+        "complete": true,
+        "nodes": [
+            {"id": "goal", "kind": "goal", "label": "Ship it", "status": "active"},
+            {"id": "step:1", "kind": "step", "label": "Map", "status": "completed"},
+            {"id": "step:2", "kind": "step", "label": "Build", "status": "in_progress"},
+            {"id": "agent:x", "kind": "subagent", "label": "Read docs", "status": "completed"},
+            {"id": "peer:claude:b", "kind": "peer", "label": "web-1", "run": "claude:b"},
+            {"id": "handoff:1", "kind": "handoff", "label": "\\1 claude:c - Review", "status": "task",
+             "run": "claude:c"},
+            {"id": "ref:pr", "kind": "ref", "label": "o/r#7", "status": "open",
+             "url": "https://github.com/o/r/pull/7"}
+        ],
+        "edges": [
+            {"from": "goal", "to": "step:1", "kind": "step"},
+            {"from": "goal", "to": "step:2", "kind": "step"},
+            {"from": "step:1", "to": "step:2", "kind": "next"},
+            {"from": "step:1", "to": "agent:x", "kind": "spawned"},
+            {"from": "goal", "to": "peer:claude:b", "kind": "message"},
+            {"from": "goal", "to": "handoff:1", "kind": "handoff"},
+            {"from": "goal", "to": "ref:pr", "kind": "ref"}
+        ],
+        "truncated": {"tasks": 0, "subagents": 0}
+    })
+}
+
+/// The board on two runs, switched to the network with `graph` served.
+fn network_open(cx: &mut TestAppContext) -> (Arc<FakeKernel>, Window_, Entity<AgentsView>) {
+    let a = run("claude:a", "api", live_idle);
+    let b = run("claude:b", "web", |_| {});
+    let (fake, window, view) = loaded(cx, vec![a.clone(), b]);
+    fake.on_get(GRAPH_PATH, graph_response(true));
+    fake.on_get(&run_path("claude:a"), with_map(&a));
+    click(cx, window, "agents-page-network");
+    cx.run_until_parked();
+    draw(cx, window);
+    (fake, window, view)
+}
+
+#[gpui_kit::test]
+fn the_page_toggle_switches_views_and_persists_with_the_hidden_projects(cx: &mut TestAppContext) {
+    let (fake, window, view) = loaded(cx, vec![run("codex:a", "api", live_idle)]);
+    fake.on_get(GRAPH_PATH, graph_response(true));
+    fake.on_get(&tasks_path("codex:a"), task_graph("codex:a"));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("agents-board.json");
+    with_view(cx, window, &view, |v, _, cx| {
+        v.prefs = Some(path.clone());
+        v.set_hidden(HashSet::from(["x".to_string()]), cx);
+    });
+    assert_eq!(page(cx, &view), Page::Board);
+
+    click(cx, window, "agents-page-network");
+    assert_eq!(page(cx, &view), Page::Network);
+    let stored = load_prefs(Some(&path));
+    assert_eq!(stored.view.as_deref(), Some("network"));
+    assert_eq!(stored.hidden_projects, vec!["x"]);
+
+    click(cx, window, "agents-page-tasks");
+    assert_eq!(page(cx, &view), Page::Tasks);
+    assert_eq!(load_prefs(Some(&path)).view.as_deref(), Some("tasks"));
+    click(cx, window, "agents-page-board");
+    assert_eq!(page(cx, &view), Page::Board);
+    assert_eq!(load_prefs(Some(&path)).view.as_deref(), Some("board"));
+    draw(cx, window);
+}
+
+#[gpui_kit::test]
+fn an_unknown_stored_page_leaves_the_hidden_projects_intact(cx: &mut TestAppContext) {
+    let _ = cx;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("agents-board.json");
+    std::fs::write(&path, r#"{"hiddenProjects":["a"],"view":"carousel"}"#).unwrap();
+    let prefs = load_prefs(Some(&path));
+    assert_eq!(prefs.hidden_projects, vec!["a"]);
+    assert_eq!(prefs.view.as_deref().and_then(Page::parse), None);
+    std::fs::write(&path, r#"{"hiddenProjects":["a"]}"#).unwrap();
+    assert_eq!(load_prefs(Some(&path)).view, None);
+}
+
+#[gpui_kit::test]
+fn the_network_loads_and_draws_a_node_per_run_and_an_edge_per_link(cx: &mut TestAppContext) {
+    let (fake, window, view) = network_open(cx);
+    assert_eq!(fake.sent_to(Method::Get, GRAPH_PATH).len(), 1);
+    for id in [
+        "net-node-claude:a",
+        "net-node-claude:b",
+        "net-node-who:codex",
+    ] {
+        assert!(element(cx, window, id), "{id}");
+    }
+    assert!(element(cx, window, "net-edge-0"));
+    assert!(element(cx, window, "net-edge-1"));
+    assert!(!element(cx, window, "network-scanning"));
+    assert!(read(cx, &view, |v| v.graphs.network_loaded()));
+}
+
+#[gpui_kit::test]
+fn an_incomplete_scan_says_so(cx: &mut TestAppContext) {
+    let (fake, window, _) = loaded(cx, vec![run("claude:a", "api", live_idle)]);
+    fake.on_get(GRAPH_PATH, graph_response(false));
+    click(cx, window, "agents-page-network");
+    cx.run_until_parked();
+    draw(cx, window);
+    assert!(element(cx, window, "network-scanning"));
+}
+
+#[gpui_kit::test]
+fn an_empty_network_says_so_and_a_failed_load_offers_retry(cx: &mut TestAppContext) {
+    let (fake, window, view) = loaded(cx, vec![run("claude:a", "api", live_idle)]);
+    fake.fail(Method::Get, GRAPH_PATH, 500, "500: scan failed");
+    click(cx, window, "agents-page-network");
+    cx.run_until_parked();
+    draw(cx, window);
+    assert_eq!(
+        read(cx, &view, |v| v.graphs.network_error().map(String::from)).as_deref(),
+        Some("scan failed")
+    );
+    assert!(!read(cx, &view, |v| v.graphs.network_loaded()));
+    assert!(element(cx, window, "retry"));
+
+    fake.on_get(
+        GRAPH_PATH,
+        serde_json::json!({"generated_at": "", "runs": [], "agents": [], "edges": []}),
+    );
+    click(cx, window, "retry");
+    cx.run_until_parked();
+    draw(cx, window);
+    assert!(read(cx, &view, |v| v.graphs.network_loaded()));
+    assert_eq!(
+        read(cx, &view, |v| v.graphs.network_error().map(String::from)),
+        None
+    );
+    assert!(!element(cx, window, "retry"));
+}
+
+#[gpui_kit::test]
+fn a_node_click_opens_the_pane_without_toggling_it_closed(cx: &mut TestAppContext) {
+    let (fake, window, view) = network_open(cx);
+    click(cx, window, "net-node-claude:a");
+    cx.run_until_parked();
+    assert_eq!(
+        read(cx, &view, |v| v.inspected.clone()).as_deref(),
+        Some("claude:a")
+    );
+    assert_eq!(fake.sent_to(Method::Get, &run_path("claude:a")).len(), 1);
+    assert!(
+        fake.sent_to(Method::Post, &open_path("claude:a"))
+            .is_empty()
+    );
+    draw(cx, window);
+    click(cx, window, "net-node-claude:a");
+    assert_eq!(
+        read(cx, &view, |v| v.inspected.clone()).as_deref(),
+        Some("claude:a"),
+        "the pane stays open on a second click"
+    );
+}
+
+#[gpui_kit::test]
+fn a_double_click_opens_the_run_in_iterm(cx: &mut TestAppContext) {
+    let (fake, window, view) = network_open(cx);
+    fake.on_post(
+        &open_path("claude:a"),
+        serde_json::json!({"action": "focused", "detail": "iTerm2"}),
+    );
+    let id = gpui_kit::ElementId::Name(SharedString::from("net-node-claude:a"));
+    cx.update_window(window.into(), |_, window, cx| window.double_click(id, cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(fake.sent_to(Method::Post, &open_path("claude:a")).len(), 1);
+    assert_eq!(
+        read(cx, &view, |v| v.inspected.clone()).as_deref(),
+        Some("claude:a")
+    );
+}
+
+#[gpui_kit::test]
+fn the_network_range_and_hidden_projects_filter_nodes(cx: &mut TestAppContext) {
+    let (_, window, view) = network_open(cx);
+    with_view(cx, window, &view, |v, _, cx| {
+        v.set_hidden(HashSet::from(["web".to_string()]), cx)
+    });
+    draw(cx, window);
+    assert!(!element(cx, window, "net-node-claude:b"));
+    assert!(!element(cx, window, "net-node-who:codex"));
+    assert!(!element(cx, window, "net-node-claude:a"), "no edge remains");
+    with_view(cx, window, &view, |v, _, cx| {
+        v.set_hidden(HashSet::new(), cx);
+        v.set_range(Range::All, cx);
+    });
+    draw(cx, window);
+    assert!(element(cx, window, "net-node-claude:b"));
+}
+
+#[gpui_kit::test]
+fn each_graph_polls_every_5_s_only_while_shown(cx: &mut TestAppContext) {
+    let (fake, window, _) = loaded(cx, vec![run("claude:a", "api", live_idle)]);
+    fake.on_get(GRAPH_PATH, graph_response(true));
+    fake.on_get(&tasks_path("claude:a"), task_graph("claude:a"));
+    cx.executor().advance_clock(POLL_EVERY);
+    cx.run_until_parked();
+    assert!(fake.sent_to(Method::Get, GRAPH_PATH).is_empty());
+    assert!(
+        fake.sent_to(Method::Get, &tasks_path("claude:a"))
+            .is_empty()
+    );
+
+    click(cx, window, "agents-page-network");
+    cx.run_until_parked();
+    assert_eq!(fake.sent_to(Method::Get, GRAPH_PATH).len(), 1);
+    cx.executor().advance_clock(POLL_EVERY);
+    cx.run_until_parked();
+    assert_eq!(fake.sent_to(Method::Get, GRAPH_PATH).len(), 2);
+    assert!(
+        fake.sent_to(Method::Get, &tasks_path("claude:a"))
+            .is_empty()
+    );
+
+    click(cx, window, "agents-page-tasks");
+    cx.run_until_parked();
+    assert_eq!(fake.sent_to(Method::Get, &tasks_path("claude:a")).len(), 1);
+    cx.executor().advance_clock(POLL_EVERY);
+    cx.run_until_parked();
+    assert_eq!(fake.sent_to(Method::Get, &tasks_path("claude:a")).len(), 2);
+    assert_eq!(fake.sent_to(Method::Get, GRAPH_PATH).len(), 2);
+    assert!(
+        fake.sent_to(Method::Get, &list_default()).len() >= 3,
+        "the board's own poll keeps running"
+    );
+}
+
+fn tasks_open(cx: &mut TestAppContext) -> (Arc<FakeKernel>, Window_, Entity<AgentsView>) {
+    let mut older = run("claude:b", "web", |_| {});
+    older.updated_at = "2020-01-01T00:00:00Z".into();
+    let runs = vec![
+        older,
+        run("claude:a", "api", live_idle),
+        run("claude:c", "api", |r| {
+            r.updated_at = "2021-01-01T00:00:00Z".into()
+        }),
+    ];
+    let (fake, window, view) = loaded(cx, runs);
+    for id in ["claude:a", "claude:b", "claude:c"] {
+        fake.on_get(&tasks_path(id), task_graph(id));
+    }
+    click(cx, window, "agents-page-tasks");
+    cx.run_until_parked();
+    draw(cx, window);
+    (fake, window, view)
+}
+
+fn selected(cx: &mut TestAppContext, view: &Entity<AgentsView>) -> Option<String> {
+    read(cx, view, |v| v.graphs.selected.clone())
+}
+
+#[gpui_kit::test]
+fn the_tasks_list_selects_the_live_run_and_arrows_move_the_selection(cx: &mut TestAppContext) {
+    let (fake, window, view) = tasks_open(cx);
+    // Live first, then newest: a, c, b.
+    assert_eq!(selected(cx, &view).as_deref(), Some("claude:a"));
+    assert_eq!(fake.sent_to(Method::Get, &tasks_path("claude:a")).len(), 1);
+    assert!(read(cx, &view, |v| v.graphs.tasks_loaded()));
+
+    cx.update_window(window.into(), |_, window, cx| window.press("down", cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(selected(cx, &view).as_deref(), Some("claude:c"));
+    assert_eq!(fake.sent_to(Method::Get, &tasks_path("claude:c")).len(), 1);
+
+    cx.update_window(window.into(), |_, window, cx| window.press("down", cx))
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| window.press("down", cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(selected(cx, &view).as_deref(), Some("claude:b"), "clamped");
+    assert_eq!(fake.sent_to(Method::Get, &tasks_path("claude:b")).len(), 1);
+
+    cx.update_window(window.into(), |_, window, cx| window.press("up", cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(selected(cx, &view).as_deref(), Some("claude:c"));
+    draw(cx, window);
+}
+
+#[gpui_kit::test]
+fn the_tasks_filter_narrows_the_list_and_a_row_click_selects(cx: &mut TestAppContext) {
+    let (fake, window, view) = tasks_open(cx);
+    cx.update_window(window.into(), |_, window, cx| window.input("web", cx))
+        .unwrap();
+    draw(cx, window);
+    assert!(element(cx, window, "task-run-claude:b"));
+    assert!(!element(cx, window, "task-run-claude:a"));
+    click(cx, window, "task-run-claude:b");
+    cx.run_until_parked();
+    assert_eq!(selected(cx, &view).as_deref(), Some("claude:b"));
+    assert_eq!(fake.sent_to(Method::Get, &tasks_path("claude:b")).len(), 1);
+}
+
+#[gpui_kit::test]
+fn the_task_graph_draws_every_node_and_a_peer_click_selects_that_run(cx: &mut TestAppContext) {
+    let (fake, window, view) = tasks_open(cx);
+    for id in [
+        "goal",
+        "step:1",
+        "step:2",
+        "agent:x",
+        "peer:claude:b",
+        "ref:pr",
+    ] {
+        assert!(element(cx, window, &format!("task-node-{id}")), "{id}");
+    }
+    click(cx, window, "task-node-peer:claude:b");
+    cx.run_until_parked();
+    assert_eq!(selected(cx, &view).as_deref(), Some("claude:b"));
+    assert_eq!(fake.sent_to(Method::Get, &tasks_path("claude:b")).len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_hand_off_node_that_names_a_run_selects_that_run(cx: &mut TestAppContext) {
+    let (fake, window, view) = tasks_open(cx);
+    click(cx, window, "task-node-handoff:1");
+    cx.run_until_parked();
+    assert_eq!(selected(cx, &view).as_deref(), Some("claude:c"));
+    assert_eq!(fake.sent_to(Method::Get, &tasks_path("claude:c")).len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_ref_click_opens_its_url(cx: &mut TestAppContext) {
+    let (_, window, _) = tasks_open(cx);
+    click(cx, window, "task-node-ref:pr");
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://github.com/o/r/pull/7")
+    );
+}
+
+#[gpui_kit::test]
+fn a_task_graph_error_shows_the_error_and_retry_recovers(cx: &mut TestAppContext) {
+    let (fake, window, view) = loaded(cx, vec![run("claude:a", "api", live_idle)]);
+    fake.fail(
+        Method::Get,
+        &tasks_path("claude:a"),
+        404,
+        "404: unknown run",
+    );
+    click(cx, window, "agents-page-tasks");
+    cx.run_until_parked();
+    draw(cx, window);
+    assert_eq!(
+        read(cx, &view, |v| v.graphs.tasks_error().map(String::from)).as_deref(),
+        Some("unknown run")
+    );
+    assert!(element(cx, window, "retry"));
+    fake.on_get(&tasks_path("claude:a"), task_graph("claude:a"));
+    click(cx, window, "retry");
+    cx.run_until_parked();
+    draw(cx, window);
+    assert!(read(cx, &view, |v| v.graphs.tasks_loaded()));
+    assert!(element(cx, window, "task-node-goal"));
+}
+
+#[gpui_kit::test]
+fn the_pane_task_graph_button_switches_to_the_tasks_view_on_its_run(cx: &mut TestAppContext) {
+    let a = run("claude:a", "api", live_idle);
+    let (fake, window, view) = loaded(cx, vec![a.clone(), run("claude:b", "web", |_| {})]);
+    fake.on_get(&run_path("claude:a"), with_map(&a));
+    fake.on_get(&tasks_path("claude:a"), task_graph("claude:a"));
+    click(cx, window, "agent-card-claude:a");
+    cx.run_until_parked();
+    draw(cx, window);
+    click(cx, window, "pane-task-graph");
+    cx.run_until_parked();
+    assert_eq!(page(cx, &view), Page::Tasks);
+    assert_eq!(selected(cx, &view).as_deref(), Some("claude:a"));
+    assert_eq!(fake.sent_to(Method::Get, &tasks_path("claude:a")).len(), 1);
+    assert_eq!(
+        read(cx, &view, |v| v.inspected.clone()).as_deref(),
+        Some("claude:a"),
+        "the pane stays beside the graph"
+    );
+}
+
+#[gpui_kit::test]
+fn a_failed_task_poll_keeps_the_graph_and_a_new_selection_clears_it(cx: &mut TestAppContext) {
+    let (fake, window, view) = tasks_open(cx);
+    assert!(read(cx, &view, |v| v.graphs.tasks_loaded()));
+    fake.fail(
+        Method::Get,
+        &tasks_path("claude:a"),
+        502,
+        "502: bad gateway",
+    );
+    cx.executor().advance_clock(POLL_EVERY);
+    cx.run_until_parked();
+    draw(cx, window);
+    assert_eq!(
+        read(cx, &view, |v| v.graphs.tasks_error().map(String::from)).as_deref(),
+        Some("bad gateway")
+    );
+    assert!(read(cx, &view, |v| v.graphs.tasks_loaded()), "graph kept");
+    assert!(element(cx, window, "task-node-goal"));
+
+    fake.on_get(&tasks_path("claude:a"), task_graph("claude:a"));
+    cx.executor().advance_clock(POLL_EVERY);
+    cx.run_until_parked();
+    assert_eq!(
+        read(cx, &view, |v| v.graphs.tasks_error().map(String::from)),
+        None
+    );
+
+    // Another run's failed first load shows the error, not the old graph.
+    fake.fail(Method::Get, &tasks_path("claude:c"), 500, "500: boom");
+    with_view(cx, window, &view, |v, _, cx| {
+        v.select_task_run("claude:c", cx)
+    });
+    cx.run_until_parked();
+    assert!(!read(cx, &view, |v| v.graphs.tasks_loaded()));
+}
+
+// ── Captures ──
+
+use crate::kernel::api::agents::capture_path;
+
+fn png_sized(width: u32, height: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut out, width, height);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut w = enc.write_header().unwrap();
+        w.write_image_data(&vec![200u8; (width * height * 4) as usize])
+            .unwrap();
+    }
+    out
+}
+
+fn png_bytes() -> Vec<u8> {
+    png_sized(2, 2)
+}
+
+/// A 1x1 GIF.
+fn gif_bytes() -> Vec<u8> {
+    vec![
+        0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0xff, 0xff, 0xff, 0x21, 0xf9, 0x04, 0x01, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x00,
+        0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x02, 0x02, 0x44, 0x01, 0x00, 0x3b,
+    ]
+}
+
+/// `task_graph` plus three captures: `p.1` and `p.3` on `step:1`, `p.2` on
+/// `agent:x`. Newest first is `p.3`, `p.2`, `p.1`.
+fn task_graph_shots(id: &str) -> serde_json::Value {
+    let mut g = task_graph(id);
+    g["captures"] = serde_json::json!([
+        {"id": "p.1", "node": "step:1", "source": "posted", "label": "a.png",
+         "media_type": "image/png", "at": "2026-12-10T08:00:00Z"},
+        {"id": "p.2", "node": "agent:x", "source": "transcript", "label": "b.gif",
+         "caption": "Typing filters the board", "media_type": "image/gif",
+         "at": "2026-12-10T09:00:00Z"},
+        {"id": "p.3", "node": "step:1", "source": "posted", "label": "c.png",
+         "media_type": "image/png", "at": "2026-12-10T10:00:00Z"}
+    ]);
+    g
+}
+
+fn captures_open(cx: &mut TestAppContext) -> (Arc<FakeKernel>, Window_, Entity<AgentsView>) {
+    let runs = vec![
+        run("claude:a", "api", live_idle),
+        run("claude:c", "api", |r| {
+            r.updated_at = "2021-01-01T00:00:00Z".into()
+        }),
+    ];
+    let (fake, window, view) = loaded(cx, runs);
+    fake.on_get(&tasks_path("claude:a"), task_graph_shots("claude:a"));
+    fake.on_get(&tasks_path("claude:c"), task_graph("claude:c"));
+    for (id, kind, bytes) in [
+        ("p.1", "image/png", png_bytes()),
+        ("p.2", "image/gif", gif_bytes()),
+        ("p.3", "image/png; charset=binary", png_bytes()),
+    ] {
+        fake.on_bytes(&capture_path("claude:a", id), kind, bytes);
+    }
+    click(cx, window, "agents-page-tasks");
+    cx.run_until_parked();
+    draw(cx, window);
+    cx.run_until_parked();
+    draw(cx, window);
+    (fake, window, view)
+}
+
+fn viewing(cx: &mut TestAppContext, view: &Entity<AgentsView>) -> Option<String> {
+    read(cx, view, |v| v.graphs.viewing().map(String::from))
+}
+
+#[gpui_kit::test]
+fn the_strip_lists_each_capture_and_fetches_it_once(cx: &mut TestAppContext) {
+    let (fake, window, view) = captures_open(cx);
+    for id in ["p.1", "p.2", "p.3"] {
+        assert!(element(cx, window, &format!("capture-{id}")), "{id}");
+        assert_eq!(
+            fake.sent_to(Method::Get, &capture_path("claude:a", id))
+                .len(),
+            1,
+            "{id}"
+        );
+    }
+    assert_eq!(read(cx, &view, |v| v.graphs.cached_captures()), 3);
+
+    // Polls re-read the graph, not the images.
+    for _ in 0..2 {
+        cx.executor().advance_clock(POLL_EVERY);
+        cx.run_until_parked();
+        draw(cx, window);
+    }
+    assert!(fake.sent_to(Method::Get, &tasks_path("claude:a")).len() >= 3);
+    for id in ["p.1", "p.2", "p.3"] {
+        assert_eq!(
+            fake.sent_to(Method::Get, &capture_path("claude:a", id))
+                .len(),
+            1,
+            "{id} after polls"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_run_without_captures_shows_no_strip(cx: &mut TestAppContext) {
+    let (fake, window, _) = loaded(cx, vec![run("claude:a", "api", live_idle)]);
+    fake.on_get(&tasks_path("claude:a"), task_graph("claude:a"));
+    click(cx, window, "agents-page-tasks");
+    cx.run_until_parked();
+    draw(cx, window);
+    assert!(!element(cx, window, "captures-strip"));
+}
+
+#[gpui_kit::test]
+fn a_node_click_limits_the_strip_and_a_second_click_clears_it(cx: &mut TestAppContext) {
+    let (_, window, view) = captures_open(cx);
+    click(cx, window, "task-node-step:1");
+    draw(cx, window);
+    assert_eq!(
+        read(cx, &view, |v| v.graphs.capture_node().map(String::from)).as_deref(),
+        Some("step:1")
+    );
+    assert!(element(cx, window, "capture-p.1"));
+    assert!(element(cx, window, "capture-p.3"));
+    assert!(!element(cx, window, "capture-p.2"));
+    click(cx, window, "task-node-step:1");
+    draw(cx, window);
+    assert_eq!(
+        read(cx, &view, |v| v.graphs.capture_node().map(String::from)),
+        None
+    );
+    assert!(element(cx, window, "capture-p.2"));
+
+    click(cx, window, "task-node-agent:x");
+    click(cx, window, "captures-show-all");
+    assert_eq!(
+        read(cx, &view, |v| v.graphs.capture_node().map(String::from)),
+        None
+    );
+}
+
+#[gpui_kit::test]
+fn a_node_that_selects_a_run_keeps_that_click(cx: &mut TestAppContext) {
+    let (_, window, view) = captures_open(cx);
+    click(cx, window, "task-node-peer:claude:b");
+    assert_eq!(
+        read(cx, &view, |v| v.graphs.capture_node().map(String::from)),
+        None
+    );
+    assert_eq!(selected(cx, &view).as_deref(), Some("claude:b"));
+}
+
+#[gpui_kit::test]
+fn the_viewer_steps_with_arrows_and_escape_closes_it(cx: &mut TestAppContext) {
+    let (_, window, view) = captures_open(cx);
+    click(cx, window, "capture-p.2");
+    draw(cx, window);
+    assert_eq!(viewing(cx, &view).as_deref(), Some("p.2"));
+    assert!(element(cx, window, "capture-viewer"));
+    let press = |cx: &mut TestAppContext, key: &'static str| {
+        cx.update_window(window.into(), |_, window, cx| window.press(key, cx))
+            .unwrap();
+    };
+    press(cx, "right");
+    assert_eq!(viewing(cx, &view).as_deref(), Some("p.1"), "newest first");
+    press(cx, "right");
+    assert_eq!(viewing(cx, &view).as_deref(), Some("p.1"), "clamped");
+    press(cx, "left");
+    press(cx, "left");
+    assert_eq!(viewing(cx, &view).as_deref(), Some("p.3"));
+    draw(cx, window);
+    click(cx, window, "viewer-next");
+    assert_eq!(viewing(cx, &view).as_deref(), Some("p.2"));
+    press(cx, "escape");
+    assert_eq!(viewing(cx, &view), None);
+    draw(cx, window);
+    assert!(!element(cx, window, "capture-viewer"));
+}
+
+#[gpui_kit::test]
+fn escape_closes_the_viewer_before_the_pane(cx: &mut TestAppContext) {
+    let (fake, window, view) = captures_open(cx);
+    fake.on_get(
+        &run_path("claude:a"),
+        with_map(&run("claude:a", "api", live_idle)),
+    );
+    with_view(cx, window, &view, |v, window, cx| {
+        v.inspect("claude:a", window, cx)
+    });
+    cx.run_until_parked();
+    click(cx, window, "capture-p.3");
+    cx.update_window(window.into(), |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    assert_eq!(viewing(cx, &view), None);
+    assert_eq!(
+        read(cx, &view, |v| v.inspected.clone()).as_deref(),
+        Some("claude:a")
+    );
+}
+
+#[gpui_kit::test]
+fn the_cache_clears_when_the_selection_changes(cx: &mut TestAppContext) {
+    let (fake, window, view) = captures_open(cx);
+    click(cx, window, "task-node-step:1");
+    click(cx, window, "capture-p.1");
+    assert_eq!(read(cx, &view, |v| v.graphs.cached_captures()), 3);
+    with_view(cx, window, &view, |v, _, cx| {
+        v.select_task_run("claude:c", cx)
+    });
+    cx.run_until_parked();
+    draw(cx, window);
+    assert_eq!(read(cx, &view, |v| v.graphs.cached_captures()), 0);
+    assert_eq!(viewing(cx, &view), None);
+    assert_eq!(
+        read(cx, &view, |v| v.graphs.capture_node().map(String::from)),
+        None
+    );
+    assert!(!element(cx, window, "captures-strip"));
+
+    // Coming back fetches again.
+    with_view(cx, window, &view, |v, _, cx| {
+        v.select_task_run("claude:a", cx)
+    });
+    cx.run_until_parked();
+    draw(cx, window);
+    cx.run_until_parked();
+    assert_eq!(
+        fake.sent_to(Method::Get, &capture_path("claude:a", "p.1"))
+            .len(),
+        2
+    );
+}
+
+#[gpui_kit::test]
+fn a_failed_or_unsupported_capture_shows_a_placeholder_and_the_graph_keeps_polling(
+    cx: &mut TestAppContext,
+) {
+    let runs = vec![run("claude:a", "api", live_idle)];
+    let (fake, window, view) = loaded(cx, runs);
+    fake.on_get(&tasks_path("claude:a"), task_graph_shots("claude:a"));
+    fake.fail_bytes(
+        &capture_path("claude:a", "p.1"),
+        404,
+        "404: no such capture",
+    );
+    fake.on_bytes(
+        &capture_path("claude:a", "p.2"),
+        "image/svg+xml",
+        b"<svg/>".to_vec(),
+    );
+    fake.on_bytes(&capture_path("claude:a", "p.3"), "image/png", png_bytes());
+    click(cx, window, "agents-page-tasks");
+    cx.run_until_parked();
+    draw(cx, window);
+    cx.run_until_parked();
+    draw(cx, window);
+    assert!(element(cx, window, "capture-error-p.1"));
+    assert!(element(cx, window, "capture-error-p.2"));
+    assert!(!element(cx, window, "capture-error-p.3"));
+    assert!(
+        element(cx, window, "task-node-goal"),
+        "the graph still draws"
+    );
+
+    cx.executor().advance_clock(POLL_EVERY);
+    cx.run_until_parked();
+    assert_eq!(fake.sent_to(Method::Get, &tasks_path("claude:a")).len(), 2);
+    assert_eq!(
+        fake.sent_to(Method::Get, &capture_path("claude:a", "p.1"))
+            .len(),
+        1,
+        "a failed capture is not retried on every poll"
+    );
+    assert_eq!(read(cx, &view, |v| v.graphs.cached_captures()), 3);
+}
+
+/// A run with `n` posted PNG captures `q.1`..`q.n`, `q.n` the newest.
+fn many_captures(
+    cx: &mut TestAppContext,
+    n: usize,
+    width: u32,
+    height: u32,
+) -> (Arc<FakeKernel>, Window_, Entity<AgentsView>) {
+    let (fake, window, view) = loaded(cx, vec![run("claude:a", "api", live_idle)]);
+    let mut g = task_graph("claude:a");
+    g["captures"] = (1..=n)
+        .map(|i| {
+            serde_json::json!({"id": format!("q.{i}"), "node": "goal", "label": format!("{i}.png"),
+                "media_type": "image/png", "at": format!("2026-12-10T08:{i:02}:00Z")})
+        })
+        .collect();
+    fake.on_get(&tasks_path("claude:a"), g);
+    for i in 1..=n {
+        fake.on_bytes(
+            &capture_path("claude:a", &format!("q.{i}")),
+            "image/png",
+            png_sized(width, height),
+        );
+    }
+    click(cx, window, "agents-page-tasks");
+    for _ in 0..3 {
+        cx.run_until_parked();
+        draw(cx, window);
+    }
+    (fake, window, view)
+}
+
+#[gpui_kit::test]
+fn thumbnails_are_downscaled_to_twice_the_displayed_height(cx: &mut TestAppContext) {
+    let (_, _, view) = many_captures(cx, 2, 600, 1800);
+    let bound = super::graph::THUMB_MAX_H as i32;
+    for id in ["q.1", "q.2"] {
+        let h = read(cx, &view, |v| v.graphs.thumbnail_height(id)).expect(id);
+        assert!(h <= bound && h > 0, "{id}: {h} px");
+    }
+}
+
+#[gpui_kit::test]
+fn a_small_thumbnail_is_not_upscaled(cx: &mut TestAppContext) {
+    let (_, _, view) = many_captures(cx, 1, 40, 30);
+    assert_eq!(
+        read(cx, &view, |v| v.graphs.thumbnail_height("q.1")),
+        Some(30)
+    );
+}
+
+#[gpui_kit::test]
+fn full_size_decodes_stay_within_the_viewer_and_its_neighbours(cx: &mut TestAppContext) {
+    let (_, window, view) = many_captures(cx, 8, 64, 48);
+    assert_eq!(
+        read(cx, &view, |v| v.graphs.full_captures()),
+        0,
+        "strip only"
+    );
+    click(cx, window, "capture-q.5");
+    let settle = |cx: &mut TestAppContext| {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            draw(cx, window);
+        }
+    };
+    settle(cx);
+    assert_eq!(read(cx, &view, |v| v.graphs.full_captures()), 3);
+    // Walk the whole strip: never more than three held.
+    let press = |cx: &mut TestAppContext, key: &'static str| {
+        cx.update_window(window.into(), |_, window, cx| window.press(key, cx))
+            .unwrap();
+    };
+    for _ in 0..9 {
+        press(cx, "right");
+        settle(cx);
+        assert!(read(cx, &view, |v| v.graphs.full_captures()) <= 3);
+    }
+    for _ in 0..9 {
+        press(cx, "left");
+        settle(cx);
+        assert!(read(cx, &view, |v| v.graphs.full_captures()) <= 3);
+    }
+    assert_eq!(
+        read(cx, &view, |v| v.graphs.queued_drops()),
+        0,
+        "flushed at render"
+    );
+    press(cx, "escape");
+    settle(cx);
+    assert_eq!(read(cx, &view, |v| v.graphs.full_captures()), 0);
+    assert_eq!(read(cx, &view, |v| v.graphs.queued_drops()), 0);
+}
+
+#[gpui_kit::test]
+fn a_run_change_releases_every_decoded_image(cx: &mut TestAppContext) {
+    let (_, window, view) = many_captures(cx, 3, 64, 48);
+    click(cx, window, "capture-q.2");
+    for _ in 0..3 {
+        cx.run_until_parked();
+        draw(cx, window);
+    }
+    assert!(read(cx, &view, |v| v.graphs.full_captures()) > 0);
+    with_view(cx, window, &view, |v, _, cx| {
+        v.select_task_run("claude:other", cx)
+    });
+    draw(cx, window);
+    assert_eq!(
+        read(cx, &view, |v| v.graphs.queued_drops()),
+        0,
+        "flushed at render"
+    );
+    assert_eq!(read(cx, &view, |v| v.graphs.full_captures()), 0);
+    assert_eq!(read(cx, &view, |v| v.graphs.cached_captures()), 0);
+}

@@ -15,7 +15,10 @@
 5. **Headless**: a run with no interactive terminal: Codex `source = exec`, a Claude transcript whose `entrypoint` is `sdk-cli`, or a Hermes session whose `source` is neither `cli` nor `tui` (gateway sessions such as Telegram and cron).
 6. **Stale**: a run that is not live and has no activity for 7 days or more.
 7. **Gather**: resuming a set of runs as tabs of one new iTerm2 window on one Space.
-8. **Session map**: what a session reports about its own work: goal, status (`active`, `blocked`, `handoff`, `done`) with a one-line summary, steps, open hand-offs, GitHub refs and reports. The shape follows the Claude Code session-map mod and is harness-neutral.
+8. **Message**: one Claude Code cross-session message. The sender's transcript holds a `SendMessage` tool call with `recipient_kind = "session"` whose result carries `msg_id`; the receiver's transcript holds a `user` line whose `origin` has `kind = "peer"` and the same `msg_id`.
+9. **Task graph**: one run's work as nodes and edges: its goal, steps, tasks, sub-agents, messages sent, hand-offs and GitHub refs, with the captures on each node (§ Task graph).
+10. **Session map**: what a session reports about its own work: goal, status (`active`, `blocked`, `handoff`, `done`) with a one-line summary, steps, open hand-offs, GitHub refs and reports. The shape follows the Claude Code session-map mod and is harness-neutral.
+11. **Capture**: an image a run produced while it worked: a screenshot a tool returned, an image file the run read, or a file the run posted (§ Captures).
 
 ## Sources
 
@@ -230,6 +233,84 @@ A body with no ids returns 400. When opening the window fails, the call returns 
 
 `POST /api/agents/map` takes the same body, for a command that runs inside a session and does not know its run id. The run is the live run that holds the sending process, found from the connection as above. An optional `pid` must belong to the same run. The response is `{"id", "map"}`; 403 when the sender is inside no live run, or `pid` is outside the sender's run.
 
+`GET /api/agents/graph` returns the agent network (§ Agent network):
+
+```json
+{
+  "generated_at": "2026-12-10T09:00:00Z",
+  "complete": true,
+  "runs": [ { "id": "claude:26e3…", "name": "docs-47", "state": "idle", "…": "…" } ],
+  "agents": [ { "id": "who:codex", "label": "codex" } ],
+  "edges": [
+    { "from": "claude:26e3…", "to": "claude:9a1f…", "kind": "message", "count": 12,
+      "first_at": "2026-12-08T10:00:00Z", "last_at": "2026-12-10T08:55:00Z",
+      "summary": "Tell docs-47 the scope conflict, hold publishing" },
+    { "from": "claude:9a1f…", "to": "who:codex", "kind": "handoff", "count": 1,
+      "first_at": "2026-12-10T08:00:00Z", "last_at": "2026-12-10T08:00:00Z",
+      "summary": "Review the migration" }
+  ],
+  "unresolved": 3
+}
+```
+
+`runs` holds every run at either end of an edge, in the list shape, stale and headless included. `agents` holds hand-off recipients that name no run. `complete` is false while the first scan runs; the response then holds the edges found so far.
+
+`GET /api/agents/{id}/tasks` returns one run's task graph (§ Task graph); 404 for an unknown id:
+
+```json
+{
+  "id": "claude:26e3…",
+  "complete": true,
+  "nodes": [
+    { "id": "goal", "kind": "goal", "label": "Agents view search", "status": "active" },
+    { "id": "step:1", "kind": "step", "label": "Map the view", "status": "completed",
+      "at": "2026-12-10T08:00:00Z", "done_at": "2026-12-10T08:20:00Z" },
+    { "id": "task:1", "kind": "task", "label": "Write spec", "status": "in_progress", "detail": "specs/x.md" },
+    { "id": "agent:a2ec5ae57a2975759", "kind": "subagent", "label": "Read npm docs", "status": "completed",
+      "detail": "web-fetch · 42 s · 31k tok", "at": "2026-12-10T08:05:00Z" },
+    { "id": "peer:claude:9a1f…", "kind": "peer", "label": "docs-47", "detail": "3 messages", "run": "claude:9a1f…" },
+    { "id": "handoff:1", "kind": "handoff", "label": "\\1 operator — Approve the migration", "status": "signoff" },
+    { "id": "ref:https://github.com/o/r/pull/271", "kind": "ref", "label": "o/r#271", "status": "merged",
+      "url": "https://github.com/o/r/pull/271" }
+  ],
+  "edges": [
+    { "from": "goal", "to": "step:1", "kind": "step" },
+    { "from": "step:1", "to": "step:2", "kind": "next" },
+    { "from": "step:1", "to": "agent:a2ec5ae57a2975759", "kind": "spawned" },
+    { "from": "task:1", "to": "task:2", "kind": "blocks" },
+    { "from": "step:1", "to": "peer:claude:9a1f…", "kind": "message" },
+    { "from": "goal", "to": "handoff:1", "kind": "handoff" },
+    { "from": "goal", "to": "ref:https://github.com/o/r/pull/271", "kind": "ref" }
+  ],
+  "captures": [
+    { "id": "p.3f9c1d0a7b2e4c55", "node": "step:1", "source": "posted", "label": "search-flow.gif",
+      "caption": "Typing filters the board", "media_type": "image/gif", "at": "2026-12-10T08:16:00Z" },
+    { "id": "t.a2ec5ae57a2975759.5120.0", "node": "agent:a2ec5ae57a2975759", "source": "transcript",
+      "label": "computer screenshot", "media_type": "image/jpeg", "at": "2026-12-10T08:14:00Z" },
+    { "id": "t.main.183422.0", "node": "step:1", "source": "transcript", "label": "board.png",
+      "media_type": "image/png", "at": "2026-12-10T08:12:00Z" }
+  ],
+  "truncated": { "tasks": 0, "subagents": 0, "captures": 0 }
+}
+```
+
+Every node field other than `id`, `kind` and `label` is optional. `captures` lists the run's captures newest first (§ Captures); `caption` is optional.
+
+`GET /api/agents/{id}/captures/{capture}` returns one capture's image with its `Content-Type` and `Cache-Control: private, max-age=31536000, immutable`. 404 when the run's task graph lists no capture with that id.
+
+`POST /api/agents/captures?name=<file name>&caption=<text>&step=<step text>` adds a capture to the live run that holds the sending process (§ Captures). The body is the file, and `Content-Type` is `image/png`, `image/jpeg`, `image/gif` or `image/webp`:
+
+| Case | Status | Body |
+| --- | --- | --- |
+| Stored | 201 | `{"id": "p.3f9c1d0a7b2e4c55", "run": "claude:26e3…", "node": "step:2"}` |
+| The same bytes were posted to this run before | 200 | The stored capture's `{"id", "run", "node"}` |
+| `name` missing, or longer than 120 characters | 400 | `name required` |
+| Another `Content-Type`, or the body's first bytes do not match it | 415 | `png, jpeg, gif or webp only` |
+| Body above 20 MiB; checked before the sender | 413 | |
+| The sender is inside no live run | 403 | As for `POST /api/agents/map` |
+
+`POST /api/agents/{id}/captures` takes the same request for a named run, and requires the sender to be inside it (as for `POST /api/agents/{id}/map`).
+
 ## Open and resume
 
 ```mermaid
@@ -396,8 +477,71 @@ sequenceDiagram
 
 9. Route `/agents/new`, with a **New agent** nav entry, starts a run (§ Start a run). The left column lists `GET /api/agents/projects` with each project's key, checkout, live count and last activity, under a filter that matches every typed word against key or checkout. ↑ and ↓ move the selection; Enter moves focus to the prompt. The right column picks the agent from `harnesses` and holds the prompt. **Start in iTerm2** or ⌘↩ calls `POST /api/agents` and shows the result as a toast. On success the prompt clears, and the page stores the project and agent in `localStorage` (`gctrl.agents.lastStart`) as the next default. On failure the prompt stays.
 
+10. **Board**, **Network** and **Tasks** (desktop app) switch the `/agents` page between the board and two graph views. The app stores the choice with the hidden projects.
+    1. **Network** draws § Agent network: run nodes coloured by column and labelled `name [worktree]` with the project, agent nodes in grey, `message` edges in sky and `handoff` edges in amber, as arrows whose width grows with `count`. Nodes of hidden projects are left out. **Last 7 days** (default) or **All time** filters edges by `last_at`, and a node that no shown edge touches is left out. Hovering an edge shows its kind, count, last time and summary. A click on a run node shows it in the session-map pane; a double-click calls `POST /api/agents/{id}/open`. The view polls `GET /api/agents/graph` every 5 s.
+    2. **Tasks** lists runs on the left, live first and then newest, under a filter that matches every typed word against name, title, goal, project and branch; ↑ and ↓ move the selection. The right side draws the selected run's task graph left to right: goal, steps in order, and each task, sub-agent and peer beside the step it started under. Nodes are coloured by status and edges by kind. A click on a node that carries `run` (a peer, or a hand-off to another run) selects that run; a click on a ref opens its URL. The session-map pane's **Task graph** button opens this view on its run. A step with detail `earlier plan` is drawn faded. The Projects filter is hidden on this view. The view polls `GET /api/agents/{id}/tasks` every 5 s.
+       A node with captures shows a camera mark and their count. When the run has captures, a strip under the graph shows them as thumbnails, newest first, each with its label and node. A click on a node with captures (other than one that selects a run or opens a URL) limits the strip to that node, and a second click shows all of them again. A click on a thumbnail shows the capture full size over the graph, with its label, caption, node and time; ← and → step through the strip, and Escape closes it. GIFs play. The app fetches a capture from `GET /api/agents/{id}/captures/{capture}` the first time its thumbnail shows, and keeps the encoded bytes until the selected run changes. A thumbnail is decoded and downscaled to at most twice its displayed height, and a GIF's thumbnail shows its first frame. The viewer decodes a capture at full size only for the shown capture and its two neighbours in the strip, and releases the others when it moves or closes. The strip lays out only the thumbnails near its viewport, so a run with many captures fetches the ones in view. A capture that fails to load shows its error in place of the image and is not fetched again until the selection changes.
+    3. Both graphs scroll in both directions and keep a node's position across polls while the graph's shape does not change. The network lays out each connected component on its own and packs the components into rows; a task-graph layer with more than 12 leaf nodes wraps into columns of 12.
+    4. A failed poll keeps the last graph and shows the error; the Tasks graph clears only when the selection changes.
+
+## Agent network
+
+The agent network shows which runs talk to or wait on which. A node is a run, or an agent a hand-off names. An edge is one of:
+
+| `kind` | From | To | Source |
+| --- | --- | --- | --- |
+| `message` | The sending run | The receiving run | Messages (§ Terms) |
+| `handoff` | The run whose map holds the row | The run or agent its `who` names | Open hand-off rows other than the operator's and the run's own |
+
+Rules:
+
+1. A message whose `msg_id` appears in both a sender and a receiver transcript connects those two runs.
+2. A message seen only on the sending side resolves its recipient `uds:/…/<pid>.sock` to the receiving session of the messages to that socket that both sides recorded, when they all name one session; else through the live registry (`<config>/sessions/<pid>.json`). A message seen only on the receiving side resolves `origin.name` to the run with that name; the most recently updated one wins when several share it. A message that resolves neither way counts in `unresolved`.
+3. A hand-off `who` resolves, case-insensitively and without a leading `@`, a trailing ` [<ref>]` and a trailing ` session`, to the run whose `name` equals it, the most recently updated one when several do. A `who` that names no run becomes the agent node `who:<who>`. A `who` that names the operator or the run itself (`operator`, `me`, `you`, `user`, `human`, `self`, `this session`, or any text containing `(this session)`) makes no edge.
+4. Edges aggregate per `from`, `to` and `kind`: `count`, `first_at`, `last_at`, and `summary`, the newest message's `SendMessage` `summary` (else its body), or the newest hand-off's action, cut to 120 characters.
+5. The driver scans every top-level Claude Code transcript in full for lines that contain `"SendMessage"` or `"msg_id"`, from the byte offset its last scan reached. The first `GET /api/agents/graph` starts the first scan on a background thread; later requests rescan files that grew, at most once per 2 s.
+
+## Task graph
+
+A run's task graph comes from its session map and, for Claude Code, its transcript.
+
+| `kind` | Node | Source | `status` |
+| --- | --- | --- | --- |
+| `goal` | The run's goal, else its title | Session map | Map `status` |
+| `step` | One step, `step:<n>`, numbered from 1 in the order the steps first appear | Session-map updates in the transcript, then the current map | The current map's status when it lists the step, else the last status an update gave it (with `detail` "earlier plan") |
+| `task` | One task, `task:<task id>` | `TaskCreate` results (`task.id`, `subject`, `description`); `TaskUpdate` inputs (`status`, `addBlockedBy`, `addBlocks`) | The newest `TaskUpdate` status, else `pending` |
+| `subagent` | One sub-agent, `agent:<agentId>`, else `agent:<tool_use_id>` until the result arrives | `Agent` tool calls (`description`, `subagent_type`) and their results (`status`, `agentId`, `totalDurationMs`, `totalTokens`) | The result's `status`; with no result, `running` on a live run, else `unknown` |
+| `peer` | A run this run sent messages to, `peer:<run id>` | Messages (§ Terms) | — |
+| `handoff` | One open hand-off row, `handoff:<n>`, else `handoff:<position>`; `run` is the run its `who` names (§ Agent network rule 3) | Session map | The row's type |
+| `ref` | One GitHub ref or report, `ref:<url>`, else `ref:<slug>` | Session map | The ref's state |
+
+Edges:
+
+1. `step`: the goal to each step. `next`: each step to the one after it. A step is any step text a session-map update listed, in order of first appearance, followed by steps of the current map that no update listed, in map order. A step the current map no longer lists appears only when a task, sub-agent or peer hangs from it, so a reworded plan leaves no duplicates.
+2. `blocks`: task A to task B when B is blocked by A.
+3. `spawned` (sub-agent), `message` (peer) and an edge of kind `task` (a task with no blocker): from the current step when the call was made: the step the last session-map update before the call showed `in_progress`, else its first `pending` step, else the goal. A step's `at` and `done_at` are the times the transcript's session-map updates first show it `in_progress` and `completed`; steps match by text.
+4. `handoff` and `ref`: the goal to the row or ref.
+
+At most 200 tasks and 200 sub-agents are kept, the newest; `truncated` counts the rest. The driver parses a run's transcript in full for lines that contain `"TaskCreate"`, `"TaskUpdate"`, `"name":"Agent"`, `"agentId"`, `"SendMessage"` or `session-map__update`, from the byte offset its last parse reached. Codex, Hermes and Pi runs have goal, steps, hand-offs and refs from their map.
+
+## Captures
+
+A capture is an image a run produced while it worked. The task graph lists each one with the node it belongs to.
+
+| `source` | A capture is | `label` |
+| --- | --- | --- |
+| `transcript` | An `image` block in a `tool_result` of the run's Claude Code transcript or of one of its sub-agent transcripts (`<session>/subagents/agent-<agentId>.jsonl`), other than a `Read` of a `.pdf`. Screenshots from Claude in Chrome and computer use, and image files the run read, arrive this way. | `Read`: the file name. Else the tool name without its `mcp__<server>__` prefix, then the input's `action` when it has one (`computer screenshot`) |
+| `posted` | A file sent to `POST /api/agents/captures` or `POST /api/agents/{id}/captures`, for an image the transcript does not carry: a GIF recording, a screenshot taken from the shell, a capture from a Codex, Hermes or Pi run | The `name` parameter |
+
+1. A capture in a sub-agent transcript belongs to that sub-agent's node, `agent:<agentId>`. Another transcript capture belongs to the step that was current when its tool result was recorded, by § Task graph edge rule 3. A posted capture belongs to the step whose text equals its `step` parameter once both have runs of whitespace collapsed to one space and are cut to 200 characters, else to the run's current step when it was posted (`progress.current_step`). A capture whose node is not in the graph belongs to the goal.
+2. Ids stay the same across polls. A transcript capture is `t.<file>.<offset>.<n>`: `<file>` is `main` or the sub-agent's agentId, `<offset>` is the byte offset of its line in that file, and `<n>` is the image's position among the line's images, from 0. A posted capture is `p.<hash>`, the first 16 hex digits of the file's SHA-256.
+3. The graph keeps the newest 300 captures; `truncated.captures` counts the rest.
+4. The parser keeps each transcript capture's position, not its image. `GET /api/agents/{id}/captures/{capture}` reads the line again and decodes the image. The driver parses each listed sub-agent transcript for lines that contain `"type":"image"`, `"name":"Read"` or `"name":"mcp__` (the calls that name an image), from the byte offset its last parse reached, and parses the main transcript for the same lines in the pass that builds the rest of the graph.
+5. The kernel stores a posted file as `<data dir>/gctrl/agent-captures/<harness prefix>-<native id>/<hash>.<ext>`, with one line per capture (`id`, `name`, `caption`, `step`, `media_type`, `bytes`, `at`) in `index.jsonl` beside it. Files have mode 0600 and directories 0700. The kernel deletes a posted capture 30 days after it was posted. `caption` and `step` are cut to 300 characters.
+
 ## Privacy
 
 1. `/api/agents/*` is served only by the local kernel. The gctrl-board Cloudflare Worker does not proxy it, so prompts and paths stay on the machine.
 2. First prompts are files readable only by the user, deleted 7 days after they are written.
-2. The kernel's host-allowlist middleware limits every route to loopback Host headers, and every `/api/agents/*` route requires the kernel API token ([shell/components.md § Authentication](../../implementation/shell/components.md#authentication)).
+3. Captures show whatever was on screen. Posted captures are files readable only by the user, and the app keeps fetched captures in memory only.
+4. The kernel's host-allowlist middleware limits every route to loopback Host headers, and every `/api/agents/*` route requires the kernel API token ([shell/components.md § Authentication](../../implementation/shell/components.md#authentication)).

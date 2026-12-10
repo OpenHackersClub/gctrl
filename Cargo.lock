@@ -1522,6 +1522,7 @@ name = "gctrl-driver-agents"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64",
  "chrono",
  "dirs",
  "gctrl-mac-comm",
@@ -1531,6 +1532,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "tower",

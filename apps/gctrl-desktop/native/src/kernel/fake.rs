@@ -2,7 +2,9 @@
 //! log of every request sent.
 
 use super::auth;
-use super::client::{KernelClient, KernelError, KernelResult, Method, Request, StreamBody};
+use super::client::{
+    KernelClient, KernelError, KernelResult, Method, RawBody, Request, StreamBody,
+};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -10,6 +12,7 @@ use std::sync::Mutex;
 pub struct FakeKernel {
     routes: Mutex<HashMap<(Method, String), KernelResult<serde_json::Value>>>,
     streams: Mutex<HashMap<String, String>>,
+    bytes: Mutex<HashMap<String, KernelResult<RawBody>>>,
     sent: Mutex<Vec<Request>>,
     /// The token `GET /api/auth/proof` proves; no proof route when `None`.
     proves: Mutex<Option<String>>,
@@ -57,6 +60,30 @@ impl FakeKernel {
         self
     }
 
+    /// Answer `GET path` with a file of `content_type`.
+    pub fn on_bytes(&self, path: &str, content_type: &str, bytes: Vec<u8>) -> &Self {
+        self.bytes.lock().unwrap().insert(
+            path.to_string(),
+            Ok(RawBody {
+                content_type: content_type.to_string(),
+                bytes,
+            }),
+        );
+        self
+    }
+
+    /// Answer `GET path` for a file with an HTTP error.
+    pub fn fail_bytes(&self, path: &str, status: u16, body: &str) -> &Self {
+        self.bytes.lock().unwrap().insert(
+            path.to_string(),
+            Err(KernelError::Status {
+                status,
+                body: body.to_string(),
+            }),
+        );
+        self
+    }
+
     /// Serve `text` (raw SSE) for a stream path.
     pub fn on_stream(&self, path: &str, text: &str) -> &Self {
         self.streams
@@ -101,6 +128,21 @@ impl KernelClient for FakeKernel {
                 Err(KernelError::Status {
                     status: 404,
                     body: format!("FakeKernel has no route for {:?} {}", req.method, req.path),
+                })
+            })
+    }
+
+    fn send_bytes(&self, req: Request) -> KernelResult<RawBody> {
+        self.sent.lock().unwrap().push(req.clone());
+        self.bytes
+            .lock()
+            .unwrap()
+            .get(&req.path)
+            .cloned()
+            .unwrap_or_else(|| {
+                Err(KernelError::Status {
+                    status: 404,
+                    body: format!("FakeKernel has no file for {}", req.path),
                 })
             })
     }
