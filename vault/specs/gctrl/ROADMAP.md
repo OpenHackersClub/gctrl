@@ -118,6 +118,10 @@ Observe & Eval owns both the **substrate** (metrics, prompts, judges, datasets, 
 | Goal and progress | Cards lead with the goal and current step (Claude session map and `/goal`, Codex thread name); blocked or handoff runs go to Needs you | P1 | Board page | [#246](https://github.com/OpenHackersClub/gctrl/issues/246) |
 | Resume all | Per-lane action that reopens every Resumable run | P2 | Open | [#242](https://github.com/OpenHackersClub/gctrl/issues/242) |
 | Start a run | `/agents/new`: pick a project and Claude Code or Codex, type a prompt; `POST /api/agents` runs it in a new iTerm2 window on the active Space | P1 | Open | [#260](https://github.com/OpenHackersClub/gctrl/issues/260) |
+| Session search | Desktop board: typing, ⌘K or ⌘F searches every run, stale and headless included, ranked by where the words match | P1 | Board page | [#272](https://github.com/OpenHackersClub/gctrl/issues/272) |
+| Agent network and task graphs | `GET /api/agents/graph` and `GET /api/agents/{id}/tasks`; desktop Network and Tasks pages | P1 | Board page | [#273](https://github.com/OpenHackersClub/gctrl/issues/273) |
+| Captures on the task graph | Transcript images and posted files on task-graph nodes; thumbnail strip and viewer | P1 | Agent network and task graphs | [#274](https://github.com/OpenHackersClub/gctrl/issues/274) |
+| Kanban and list | Desktop board switches to a list with column tabs and sortable headers | P2 | Board page | [#275](https://github.com/OpenHackersClub/gctrl/issues/275) |
 
 **Done when:** after a reboot, the `/agents` page lists every non-stale interactive run by project, and one click reopens a run in iTerm2 in its original directory.
 
@@ -136,6 +140,7 @@ Observe & Eval owns both the **substrate** (metrics, prompts, judges, datasets, 
 | Schedule and settings views | `/schedule` and `/settings/macos-spaces` | P1 | Foundation | [#256](https://github.com/OpenHackersClub/gctrl/issues/256) |
 | Packaging and updates | Universal2 bundle, signing, notarization, DMG, updater choice | P0 | Native shell parity | [#257](https://github.com/OpenHackersClub/gctrl/issues/257) |
 | Cutover | Parity and performance budgets met; Electron sources removed | P1 | All rows above | [#258](https://github.com/OpenHackersClub/gctrl/issues/258) |
+| Official GPUI crate | Move from gpui-kit's bundled `gpui-pre` to the `gpui` crate from zed-industries/gpui | P2 | Foundation | [#276](https://github.com/OpenHackersClub/gctrl/issues/276) |
 
 **Done when:** a fresh install of the GPUI `gctrl.app` keeps the operator's Login Item, URL handler and vault, every desktop view works, and the release build meets the budgets in desktop-gpui.md § Performance Budgets.
 

@@ -6,8 +6,8 @@
 use super::route::Route;
 use super::workspace::{Workspace, new_window_view};
 use gpui_kit::{
-    ActivationPolicy, AnyWindowHandle, App, AsyncApp, Bounds, Entity, Global, TitlebarOptions,
-    WindowBounds, WindowId, WindowOptions, point, px, size,
+    ActivationPolicy, AnyWindowHandle, App, AsyncApp, Bounds, Entity, Global, Task,
+    TitlebarOptions, WindowBounds, WindowId, WindowOptions, point, px, size,
 };
 
 /// Most recently focused first.
@@ -81,23 +81,30 @@ fn options(cx: &App) -> WindowOptions {
 }
 
 /// Open a window at `route`, switch to the `Regular` policy and activate.
-pub fn open(route: Route, cx: &mut App) -> Option<AnyWindowHandle> {
+/// The window opens asynchronously: the task resolves to its handle once it
+/// is open and registered, or to `None` when it fails. Detach the task when
+/// nothing needs the handle.
+pub fn open(route: Route, cx: &mut App) -> Task<Option<AnyWindowHandle>> {
     cx.set_activation_policy(ActivationPolicy::Regular);
-    let opened = gpui_kit::open_window(options(cx), cx, |window, cx| {
+    let opened = gpui_kit::open_window(options(cx), cx, move |window, cx| {
         new_window_view(route, window, cx)
     });
-    let (handle, ws) = match opened {
-        Ok(v) => v,
-        Err(e) => {
-            log::error!("open window: {e}");
-            return None;
-        }
-    };
-    let reg = registry(cx);
-    reg.order.add(handle.window_id());
-    reg.handles.push((handle, ws));
-    cx.activate(true);
-    Some(handle)
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let (handle, ws) = match opened.await {
+            Ok(v) => v,
+            Err(e) => {
+                log::error!("open window: {e}");
+                return None;
+            }
+        };
+        cx.update(|cx| {
+            let reg = registry(cx);
+            reg.order.add(handle.window_id());
+            reg.handles.push((handle, ws));
+            cx.activate(true);
+        });
+        Some(handle)
+    })
 }
 
 /// The most recently focused window and its workspace.
@@ -152,7 +159,7 @@ pub fn show_main(cx: &mut App) {
         cx.activate(true);
         let _ = handle.update(cx, |_, window, _| window.activate_window());
     } else {
-        open(Route::Agents, cx);
+        open(Route::Agents, cx).detach();
     }
 }
 
@@ -167,9 +174,7 @@ pub fn route_into_recent(route: Route, cx: &mut App) {
                 ws.update(cx, |ws, cx| ws.navigate(route, window, cx));
             });
         }
-        None => {
-            open(route, cx);
-        }
+        None => open(route, cx).detach(),
     }
 }
 

@@ -23,7 +23,7 @@ Specs:
 - macOS 13 or later.
 - Full Xcode, selected with `xcode-select`; the Command Line Tools alone lack the SDK GPUI needs.
 - The Metal toolchain. If `xcrun metal --version` fails, run `xcodebuild -downloadComponent MetalToolchain`.
-- Rust 1.100.1, pinned in `native/rust-toolchain.toml` with both `apple-darwin` targets, `clippy` and `rustfmt`. `gpui-pre` 0.3.15 needs Rust 1.98 or later. Run `rustup toolchain install` in `native/` to install the pin. The kernel builds on the default toolchain at the repo root.
+- Rust 1.100.1, pinned in `native/rust-toolchain.toml` with both `apple-darwin` targets, `clippy` and `rustfmt`. The pin builds `gpui-pre` 0.3.16. Run `rustup toolchain install` in `native/` to install the pin. The kernel builds on the default toolchain at the repo root.
 - `node` on `PATH`, for `bundle.sh` to read `build.appId`.
 
 ## Develop

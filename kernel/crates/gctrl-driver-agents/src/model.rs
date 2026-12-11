@@ -305,3 +305,110 @@ pub struct OpenResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
 }
+
+/// One aggregated link of the agent network (spec § Agent network).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GraphEdge {
+    /// A run id.
+    pub from: String,
+    /// A run id, or `who:<name>` for an agent that names no run.
+    pub to: String,
+    /// `message` or `handoff`.
+    pub kind: String,
+    pub count: u32,
+    pub first_at: String,
+    pub last_at: String,
+    /// The newest message's summary or hand-off action, at most 120 characters.
+    pub summary: String,
+}
+
+/// A hand-off recipient that names no run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GraphAgent {
+    pub id: String,
+    pub label: String,
+}
+
+/// `GET /api/agents/graph`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GraphResponse {
+    pub generated_at: String,
+    /// False while the first transcript scan runs.
+    pub complete: bool,
+    /// Every run at either end of an edge, in the list shape.
+    pub runs: Vec<AgentRun>,
+    pub agents: Vec<GraphAgent>,
+    pub edges: Vec<GraphEdge>,
+    /// Messages whose sender or receiver matches no run.
+    pub unresolved: usize,
+}
+
+/// One node of a run's task graph (spec § Task graph). Fields other than
+/// `id`, `kind` and `label` are left out when empty.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TaskNode {
+    pub id: String,
+    /// `goal`, `step`, `task`, `subagent`, `peer`, `handoff` or `ref`.
+    pub kind: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done_at: Option<String>,
+    /// The run a `peer` node stands for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// `kind` is `step`, `next`, `blocks`, `task`, `spawned`, `message`,
+/// `handoff` or `ref`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TaskEdge {
+    pub from: String,
+    pub to: String,
+    pub kind: String,
+}
+
+/// Tasks and sub-agents dropped past the keep limit.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Truncated {
+    pub tasks: usize,
+    pub subagents: usize,
+    #[serde(default)]
+    pub captures: usize,
+}
+
+/// An image a run produced, listed with the node it belongs to (spec § Captures).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Capture {
+    /// `t.<file>.<offset>.<n>` (transcript) or `p.<hash>` (posted).
+    pub id: String,
+    pub node: String,
+    /// `transcript` or `posted`.
+    pub source: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    pub media_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+}
+
+/// `GET /api/agents/{id}/tasks`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskGraph {
+    pub id: String,
+    pub complete: bool,
+    pub nodes: Vec<TaskNode>,
+    pub edges: Vec<TaskEdge>,
+    /// Newest first.
+    #[serde(default)]
+    pub captures: Vec<Capture>,
+    pub truncated: Truncated,
+}

@@ -15,7 +15,7 @@
 
 ## Decision
 
-Build the desktop app as a native GPUI app (`gpui-kit =0.12.0`, which pins `gpui-pre` 0.3.15 and `gpui-component` 0.12) with a native view for every desktop route except the inbox. The board SPA stays the UI of the web and cloud modes. Electron sources are removed at the cutover slice ([#258](https://github.com/OpenHackersClub/gctrl/issues/258)), after the GPUI build meets the parity and performance budgets in [desktop-gpui.md](../../implementation/apps/desktop-gpui.md).
+Build the desktop app as a native GPUI app (`gpui-kit =0.13.0`, which pins `gpui-pre` 0.3.16 and `gpui-component` 0.13) with a native view for every desktop route except the inbox. The board SPA stays the UI of the web and cloud modes. Electron sources are removed at the cutover slice ([#258](https://github.com/OpenHackersClub/gctrl/issues/258)), after the GPUI build meets the parity and performance budgets in [desktop-gpui.md](../../implementation/apps/desktop-gpui.md).
 
 GPUI is chosen over Dioxus Desktop on framework longevity ([§ Criteria](#criteria), criterion 3). With the window closed the two use 54 MB and 57 MB, so resident cost does not separate them. GPUI is the UI framework of the Zed editor, maintained by the company that ships that editor on it. Dioxus's future is the less certain of the two: its next renderer, Blitz, is pre-alpha, and 0.8 is in alpha. GPUI's lead with a window open (72 MB in 1 process against 97 MB in 4) and on launch (350 ms against 641 ms) supports the choice.
 
@@ -103,7 +103,7 @@ Limits of the measurement:
 
 - One machine. Memory pressure, display refresh rate and GPU differ on smaller Macs, and none of that is measured here.
 - The minimal Electron app renders plain DOM without React and replaces the DOM on refresh. Dioxus diffs its virtual DOM, so its refresh changes only the titles. GPUI and egui rebuild every element by design.
-- The GPUI app compiles its Metal shaders at launch (`runtime_shaders`); release builds precompile them. The benchmark uses `gpui` 0.2.2, while the app is built on `gpui-kit` 0.12 (`gpui-pre` 0.3.15); [desktop-gpui.md § Performance Budgets](../../implementation/apps/desktop-gpui.md#performance-budgets) holds its measurements.
+- The GPUI app compiles its Metal shaders at launch (`runtime_shaders`); release builds precompile them. The benchmark uses `gpui` 0.2.2, while the app is built on `gpui-kit` 0.13 (`gpui-pre` 0.3.16); [desktop-gpui.md § Performance Budgets](../../implementation/apps/desktop-gpui.md#performance-budgets) holds its measurements.
 - Dioxus Native's launch stops at the first commit (footnote 1), and egui's refresh excludes the display wait (footnote 4); neither is directly comparable on those rows.
 - `window_ms` (first on-screen window) is in the raw results but omitted above, because the window server reports some windows after their first present, later than the app's own paint signal.
 

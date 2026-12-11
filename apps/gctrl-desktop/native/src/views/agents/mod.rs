@@ -11,12 +11,20 @@
 //!   **Gather N into a Space…** opens the gather dialog.
 //! - The board polls `GET /api/agents` and the pending inbox requests every
 //!   5 s, and keeps its last good data when a poll fails.
+//! - **Board · Network · Tasks** switches the page between the board and the
+//!   two graph views ([`graph`]); the choice persists with the hidden
+//!   projects.
+//! - **Search**, ⌘K, ⌘F, or typing on the board opens the session search
+//!   ([`search`]).
 
 mod board;
 mod filter;
 mod gather;
+pub mod graph;
 pub mod lanes;
+pub mod list;
 mod pane;
+pub mod search;
 
 #[cfg(feature = "bench")]
 pub mod bench;
@@ -33,14 +41,18 @@ use gather::GatherDialog;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable, ListAlignment,
-    ListState, ParentElement as _, Render, SharedString, Task, WeakEntity, Window, px,
+    ListState, ParentElement as _, Render, SharedString, Task, UniformListScrollHandle, WeakEntity,
+    Window, px,
 };
+use graph::{Graphs, Page};
 use lanes::{
     GatherStage, Lane, ProjectOption, Toast, ToastKind, build_lanes, gather_error_message,
     gather_result_message, needs_you_session_ids, open_error_message, open_result_message,
     project_options,
 };
+use list::{Layout, ListTab, Sort};
 use pane::Pane;
+use search::SessionSearch;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -57,11 +69,17 @@ pub const VIRTUAL_LANE_RUNS: usize = 200;
 /// shows by default.
 const PREFS_FILE: &str = "agents-board.json";
 
-/// The view's stored preferences, the SPA's `gctrl.agents.hiddenProjects`.
+/// The view's stored preferences: the SPA's `gctrl.agents.hiddenProjects`
+/// the page (`"board"`, `"network"` or `"tasks"`) and the board layout
+/// (`"kanban"` or `"list"`).
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Prefs {
     #[serde(default, rename = "hiddenProjects")]
     hidden_projects: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    view: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    layout: Option<String>,
 }
 
 fn prefs_path() -> Option<PathBuf> {
@@ -72,10 +90,9 @@ fn prefs_path() -> Option<PathBuf> {
     }
 }
 
-fn load_hidden(path: Option<&PathBuf>) -> HashSet<String> {
+fn load_prefs(path: Option<&PathBuf>) -> Prefs {
     path.and_then(|p| std::fs::read(p).ok())
         .and_then(|b| serde_json::from_slice::<Prefs>(&b).ok())
-        .map(|p| p.hidden_projects.into_iter().collect())
         .unwrap_or_default()
 }
 
@@ -96,6 +113,14 @@ pub struct AgentsView {
     _nav: Nav,
     focus: FocusHandle,
     window: AnyWindowHandle,
+    page: Page,
+    graphs: Graphs,
+    layout: Layout,
+    list_tab: ListTab,
+    list_sort: Sort,
+    /// The list row the keyboard selection is on.
+    list_selected: Option<String>,
+    list_scroll: UniformListScrollHandle,
     include_headless: bool,
     include_stale: bool,
     show_done: bool,
@@ -123,6 +148,7 @@ pub struct AgentsView {
     rendered_minute: i64,
     filter: Entity<ProjectFilter>,
     gather_dialog: Option<WeakEntity<GatherDialog>>,
+    search: Option<WeakEntity<SessionSearch>>,
     last_toast: Option<Toast>,
     load: Option<Task<()>>,
     /// The shown lanes as a lazily measured list: only lanes in view are
@@ -136,13 +162,31 @@ pub struct AgentsView {
 impl AgentsView {
     pub fn new(nav: Nav, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let prefs = prefs_path();
-        let hidden = load_hidden(prefs.as_ref());
+        let stored = load_prefs(prefs.as_ref());
+        let page = stored
+            .view
+            .as_deref()
+            .and_then(Page::parse)
+            .unwrap_or_default();
+        let layout = stored
+            .layout
+            .as_deref()
+            .and_then(Layout::parse)
+            .unwrap_or_default();
+        let hidden = stored.hidden_projects.into_iter().collect();
         let board = cx.weak_entity();
         let filter = cx.new(|cx| ProjectFilter::new(board, window, cx));
         let mut view = Self {
             _nav: nav,
             focus: cx.focus_handle(),
             window: window.window_handle(),
+            page,
+            graphs: Graphs::new(window, cx),
+            layout,
+            list_tab: ListTab::default(),
+            list_sort: Sort::default(),
+            list_selected: None,
+            list_scroll: UniformListScrollHandle::new(),
             include_headless: false,
             include_stale: false,
             show_done: false,
@@ -165,19 +209,24 @@ impl AgentsView {
             rendered_minute: 0,
             filter,
             gather_dialog: None,
+            search: None,
             last_toast: None,
             load: None,
             lane_list: ListState::new(0, ListAlignment::Top, px(600.)),
             now: Utc::now(),
             _poll: Task::ready(()),
         };
+        // Focus the board, so ⌘K and type-to-search reach it.
+        window.focus(&view.focus, cx);
         // The first load starts with the view, so the poll's immediate first
         // tick has nothing to do.
         view.reload(false, cx);
+        view.poll_graph(cx);
         let first = std::cell::Cell::new(true);
         view._poll = kernel::poll(cx, POLL_EVERY, move |this: &mut Self, cx| {
             if !first.replace(false) {
-                this.reload(false, cx)
+                this.reload(false, cx);
+                this.poll_graph(cx);
             }
         });
         view
@@ -227,6 +276,7 @@ impl AgentsView {
             self.rebuild(Utc::now());
         }
         self.refresh_pane(cx);
+        self.ensure_task_selection(cx);
         if changed || recovered || minute(Utc::now()) != self.rendered_minute {
             cx.notify();
         }
@@ -288,8 +338,18 @@ impl AgentsView {
         t
     }
 
+    /// A run from the list, else the pane's own copy: a run the search
+    /// found among the stale and headless runs the board does not list.
     fn run(&self, id: &str) -> Option<&AgentRun> {
-        self.data.as_ref()?.runs.iter().find(|r| r.id == id)
+        self.data
+            .as_ref()
+            .and_then(|d| d.runs.iter().find(|r| r.id == id))
+            .or_else(|| {
+                self.pane
+                    .as_ref()
+                    .filter(|p| p.run_id == id)
+                    .and_then(|p| p.run.as_ref())
+            })
     }
 
     fn lane_expanded(&self, lane: &Lane) -> bool {
@@ -313,24 +373,29 @@ impl AgentsView {
     /// Replace the hidden projects and store them.
     pub fn set_hidden(&mut self, hidden: HashSet<String>, cx: &mut Context<Self>) {
         self.hidden = hidden;
-        if let Some(path) = &self.prefs {
-            let mut list: Vec<String> = self.hidden.iter().cloned().collect();
-            list.sort();
-            let write = path
-                .parent()
-                .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|_| {
-                    let body = serde_json::to_vec_pretty(&Prefs {
-                        hidden_projects: list,
-                    })
-                    .unwrap_or_default();
-                    std::fs::write(path, body)
-                });
-            if let Err(e) = write {
-                log::warn!("agents board: could not store hidden projects: {e}");
-            }
-        }
+        self.save_prefs();
         cx.notify();
+    }
+
+    /// Store the hidden projects, the page and the layout.
+    fn save_prefs(&self) {
+        let Some(path) = &self.prefs else { return };
+        let mut hidden_projects: Vec<String> = self.hidden.iter().cloned().collect();
+        hidden_projects.sort();
+        let prefs = Prefs {
+            hidden_projects,
+            view: Some(self.page.key().to_string()),
+            layout: Some(self.layout.key().to_string()),
+        };
+        let write = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|_| {
+                std::fs::write(path, serde_json::to_vec_pretty(&prefs).unwrap_or_default())
+            });
+        if let Err(e) = write {
+            log::warn!("agents board: could not store preferences: {e}");
+        }
     }
 
     fn toggle_lane(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -381,10 +446,28 @@ impl AgentsView {
             self.close_pane(cx);
             return;
         }
+        self.show(id, window, cx);
+    }
+
+    /// Show `id` in the pane; a pane that already shows it stays open.
+    pub fn show(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.inspected.as_deref() == Some(id) {
+            return;
+        }
         self.inspected = Some(id.to_string());
         // A new pane resets the map and approval state of the last run.
         self.pane = Some(Pane::new(id.to_string()));
         self.fetch_pane(cx);
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Show `run` in the pane, without closing it when it already shows it.
+    pub fn show_run(&mut self, run: AgentRun, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(&run.id, window, cx);
+        if let Some(p) = self.pane.as_mut() {
+            p.run = Some(run);
+        }
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -414,8 +497,9 @@ impl AgentsView {
                 if let Some(p) = this.pane.as_mut().filter(|p| p.run_id == id) {
                     p.load = None;
                     match result {
-                        Ok(run) => {
-                            p.map = run.map;
+                        Ok(mut run) => {
+                            p.map = run.map.take();
+                            p.run = Some(run);
                             p.error = None;
                         }
                         Err(e) => p.error = Some(e.message()),
@@ -559,6 +643,38 @@ impl AgentsView {
         .detach();
     }
 
+    // ── Search ──
+
+    /// Open the session search, with `typed` as the query. The board's runs
+    /// show at once; the stale and headless ones follow from the kernel.
+    pub fn open_search(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let runs = self
+            .data
+            .as_ref()
+            .map(|d| d.runs.clone())
+            .unwrap_or_default();
+        let complete = self.include_headless && self.include_stale;
+        let needs_you = self.needs_you.clone();
+        let board = cx.weak_entity();
+        let search =
+            cx.new(|cx| SessionSearch::new(board, runs, needs_you, complete, typed, window, cx));
+        self.search = Some(search.downgrade());
+        let content = search.clone();
+        window.open_dialog(cx, move |d, _, _| {
+            // Enter belongs to the search field: the dialog's OK stays open,
+            // and the search closes the dialog itself.
+            d.w(px(680.))
+                .margin_top(px(72.))
+                .close_button(false)
+                .on_ok(|_, _, _| false)
+                .child(content.clone())
+        });
+        search.update(cx, |s, cx| s.focus(window, cx));
+    }
+
     // ── Toasts ──
 
     fn toast(&mut self, t: Toast, window: &mut Window, cx: &mut App) {
@@ -608,6 +724,7 @@ impl Render for AgentsView {
         } else {
             self.lane_list.remeasure_items(0..lanes);
         }
+        self.flush_dropped_images(window);
         #[cfg(feature = "bench")]
         bench::on_render(self, window, cx);
         self.render_page(now, window, cx)

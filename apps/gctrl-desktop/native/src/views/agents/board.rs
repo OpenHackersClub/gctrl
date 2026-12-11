@@ -1,15 +1,18 @@
 //! The page: toolbar, column headers, lanes, cards and lane links. Ports the
 //! layout of the SPA's `AgentsPage`, `AgentRunCard` and `LaneLinks`.
 
+use super::graph::{self, Page};
 use super::lanes::{
     Column, Lane, LaneLink, LinkKind, card_goal, card_headline, card_progress, format_usage,
     lane_summary,
 };
-use super::{AgentsView, BoardStatus, VIRTUAL_LANE_RUNS};
+use super::list::Layout;
+use super::{AgentsView, BoardStatus, VIRTUAL_LANE_RUNS, search};
 use crate::kernel::api::agents::{AgentRun, Harness};
 use crate::platform::external_url;
 use crate::ui::{self, hue, time};
 use chrono::{DateTime, Utc};
+use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -34,12 +37,12 @@ const VIRTUAL_CARD: f32 = 136.;
 /// Height of a virtualized lane's columns.
 const VIRTUAL_LANE_HEIGHT: f32 = 560.;
 
-fn color(hex: u32) -> Hsla {
+pub(super) fn color(hex: u32) -> Hsla {
     rgb(hex).into()
 }
 
 /// Column header accent.
-fn column_accent(c: Column) -> Hsla {
+pub(super) fn column_accent(c: Column) -> Hsla {
     match c {
         Column::NeedsYou => color(0xf43f5e),
         Column::Running => color(0xf59e0b),
@@ -50,7 +53,7 @@ fn column_accent(c: Column) -> Hsla {
 }
 
 /// Card left-edge accent.
-fn card_accent(c: Column) -> Hsla {
+pub(super) fn card_accent(c: Column) -> Hsla {
     match c {
         Column::NeedsYou => color(0xf43f5e),
         Column::Running => color(0xfbbf24),
@@ -61,7 +64,7 @@ fn card_accent(c: Column) -> Hsla {
 }
 
 /// Harness mark: label, colour, full name.
-fn harness_mark(h: Harness) -> (&'static str, Hsla, &'static str) {
+pub(super) fn harness_mark(h: Harness) -> (&'static str, Hsla, &'static str) {
     match h {
         Harness::ClaudeCode => ("CC", color(0xfdba74), "Claude Code"),
         Harness::Codex => ("CX", color(0x7dd3fc), "Codex"),
@@ -72,7 +75,7 @@ fn harness_mark(h: Harness) -> (&'static str, Hsla, &'static str) {
 }
 
 /// Session-map states worth a chip; `active` is the default and shows none.
-fn status_chip(status: &str) -> Option<Hsla> {
+pub(super) fn status_chip(status: &str) -> Option<Hsla> {
     match status {
         "blocked" => Some(hue::rose()),
         "handoff" => Some(hue::amber()),
@@ -81,7 +84,7 @@ fn status_chip(status: &str) -> Option<Hsla> {
     }
 }
 
-fn small_text(size: f32) -> Div {
+pub(super) fn small_text(size: f32) -> Div {
     div().text_size(px(size))
 }
 
@@ -101,11 +104,33 @@ impl AgentsView {
             .id("agents-page")
             .key_context("AgentsBoard")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                if e.keystroke.key == "escape" && this.inspected.is_some() {
-                    this.close_pane(cx);
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                let key = e.keystroke.key.as_str();
+                if this.viewer_key(key, cx)
+                    || (this.page == Page::Board && this.list_key(key, window, cx))
+                {
                     cx.stop_propagation();
+                    return;
                 }
+                let k = &e.keystroke;
+                let m = &k.modifiers;
+                if k.key == "escape" && this.inspected.is_some() {
+                    this.close_pane(cx);
+                } else if m.platform
+                    && !(m.control || m.alt || m.shift || m.function)
+                    && matches!(k.key.as_str(), "k" | "f")
+                {
+                    this.open_search("", window, cx);
+                } else if let Some(typed) = search::typed_char(e)
+                    && this.page == Page::Board
+                    && !this.filter.read(cx).typing(window, cx)
+                {
+                    // A key typed into the Projects filter stays there.
+                    this.open_search(&typed, window, cx);
+                } else {
+                    return;
+                }
+                cx.stop_propagation();
             }))
             .size_full()
             .min_w_0()
@@ -115,8 +140,8 @@ impl AgentsView {
                     .flex_1()
                     .min_h_0()
                     .items_stretch()
-                    .child(
-                        div()
+                    .child(match (self.page, self.layout) {
+                        (Page::Board, Layout::Kanban) => div()
                             .id("agents-board")
                             .flex_1()
                             .min_w_0()
@@ -124,7 +149,19 @@ impl AgentsView {
                             .overflow_x_scroll()
                             .px_4()
                             .child(self.render_board(cx)),
-                    )
+                        (Page::Board, Layout::List) => div()
+                            .id("agents-list")
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(self.render_list(cx)),
+                        _ => div()
+                            .id("agents-graph")
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(self.render_graph_page(cx)),
+                    })
                     .children(pane),
             )
     }
@@ -162,6 +199,46 @@ impl AgentsView {
         let filter_label = format!("Projects {shown_projects}/{} ▾", self.projects.len());
         let filtered = !self.hidden.is_empty();
 
+        let board = self.page == Page::Board;
+        let network = self.page == Page::Network;
+        let pages = h_flex().children(Page::ALL.into_iter().map(|p| {
+            let button = Button::new(SharedString::from(format!("agents-page-{}", p.key())))
+                .label(p.label())
+                .xsmall();
+            let button = if p == self.page {
+                button.primary()
+            } else {
+                button.outline()
+            };
+            button.on_click(cx.listener(move |this, _, window, cx| this.set_page(p, window, cx)))
+        }));
+        let layouts = h_flex().children(Layout::ALL.into_iter().map(|l| {
+            let button = Button::new(SharedString::from(format!("agents-layout-{}", l.key())))
+                .label(l.label())
+                .xsmall();
+            let button = if l == self.layout {
+                button.primary()
+            } else {
+                button.outline()
+            };
+            button.on_click(cx.listener(move |this, _, window, cx| this.set_layout(l, window, cx)))
+        }));
+        let ranges = h_flex().children([graph::Range::Week, graph::Range::All].into_iter().map(
+            |r| {
+                let (id, label) = match r {
+                    graph::Range::Week => ("agents-range-week", "Last 7 days"),
+                    graph::Range::All => ("agents-range-all", "All time"),
+                };
+                let button = Button::new(id).label(label).xsmall();
+                let button = if r == self.graphs.range {
+                    button.primary()
+                } else {
+                    button.outline()
+                };
+                button.on_click(cx.listener(move |this, _, _, cx| this.set_range(r, cx)))
+            },
+        ));
+
         let select = if self.selecting {
             h_flex()
                 .gap_2()
@@ -198,46 +275,72 @@ impl AgentsView {
             .border_b_1()
             .border_color(hue::zinc(800))
             .text_size(px(11.))
-            .child(
-                Checkbox::new("toggle-headless")
-                    .label("Show headless")
-                    .small()
-                    .checked(self.include_headless)
-                    .on_click(
-                        cx.listener(|this, on: &bool, _, cx| this.set_include_headless(*on, cx)),
-                    ),
-            )
-            .child(
-                Checkbox::new("toggle-stale")
-                    .label("Show stale (7d+)")
-                    .small()
-                    .checked(self.include_stale)
-                    .on_click(
-                        cx.listener(|this, on: &bool, _, cx| this.set_include_stale(*on, cx)),
-                    ),
-            )
-            .when_some(hidden_counts, |this, t| {
-                this.child(div().text_color(hue::zinc(600)).child(t))
+            .child(pages)
+            .when(board, |this| this.child(layouts))
+            .when(network, |this| this.child(ranges))
+            .when(!network, |this| {
+                this.child(
+                    Checkbox::new("toggle-headless")
+                        .label("Show headless")
+                        .small()
+                        .checked(self.include_headless)
+                        .on_click(
+                            cx.listener(|this, on: &bool, _, cx| {
+                                this.set_include_headless(*on, cx)
+                            }),
+                        ),
+                )
+                .child(
+                    Checkbox::new("toggle-stale")
+                        .label("Show stale (7d+)")
+                        .small()
+                        .checked(self.include_stale)
+                        .on_click(
+                            cx.listener(|this, on: &bool, _, cx| this.set_include_stale(*on, cx)),
+                        ),
+                )
+                .when_some(hidden_counts, |this, t| {
+                    this.child(div().text_color(hue::zinc(600)).child(t))
+                })
             })
             .child(
                 div()
                     .ml_auto()
                     .text_color(hue::zinc(500))
-                    .child(counts.unwrap_or_default()),
+                    .child(counts.filter(|_| board).unwrap_or_default()),
             )
             .child(
-                Popover::new("project-filter")
-                    .anchor(Anchor::TopRight)
-                    .trigger(
-                        Button::new("project-filter-button")
-                            .label(filter_label)
+                h_flex()
+                    .gap_1()
+                    .child(
+                        Button::new("agents-search")
+                            .label("Search ⌘K")
+                            .icon(IconName::Search)
+                            .outline()
                             .xsmall()
-                            .when(filtered, |b| b.primary())
-                            .when(!filtered, |b| b.outline()),
+                            .tooltip(
+                                "Search every session, stale and headless included — or start typing",
+                            )
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.open_search("", window, cx)),
+                            ),
                     )
-                    .content(move |_, _, _| filter.clone()),
+                    .when(self.page != Page::Tasks, |this| {
+                        this.child(
+                            Popover::new("project-filter")
+                                .anchor(Anchor::TopRight)
+                                .trigger(
+                                    Button::new("project-filter-button")
+                                        .label(filter_label)
+                                        .xsmall()
+                                        .when(filtered, |b| b.primary())
+                                        .when(!filtered, |b| b.outline()),
+                                )
+                                .content(move |_, _, _| filter.clone()),
+                        )
+                    }),
             )
-            .child(select)
+            .when(board, |this| this.child(select))
             .when_some(
                 self.error.as_ref().filter(|_| self.data.is_some()),
                 |this, e| {

@@ -40,7 +40,7 @@ pub fn init(cx: &mut App) {
         let route = windows::most_recent(cx)
             .map(|(_, ws)| ws.read(cx).route().clone())
             .unwrap_or(Route::Agents);
-        windows::open(route, cx);
+        windows::open(route, cx).detach();
     });
     cx.on_action(|_: &CloseWindow, cx| {
         if let Some(w) = cx.active_window() {
