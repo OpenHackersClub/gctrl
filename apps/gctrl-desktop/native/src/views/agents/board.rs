@@ -70,6 +70,7 @@ pub(super) fn harness_mark(h: Harness) -> (&'static str, Hsla, &'static str) {
         Harness::Codex => ("CX", color(0x7dd3fc), "Codex"),
         Harness::Hermes => ("HM", color(0xf0abfc), "Hermes Agent"),
         Harness::Pi => ("PI", color(0x5eead4), "Pi"),
+        Harness::Antigravity => ("AG", color(0xa5b4fc), "Antigravity"),
         Harness::Other => ("??", hue::zinc(400), "Agent"),
     }
 }

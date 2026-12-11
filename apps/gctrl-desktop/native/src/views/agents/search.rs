@@ -809,6 +809,15 @@ mod tests {
     }
 
     #[test]
+    fn finds_an_antigravity_run_by_its_harness() {
+        let runs = [
+            run("claude:a", |_| {}),
+            run("antigravity:b", |r| r.harness = Harness::Antigravity),
+        ];
+        assert_eq!(ids(&runs, "antigravity"), vec!["antigravity:b"]);
+    }
+
+    #[test]
     fn every_word_must_occur_in_some_field() {
         let runs = [
             run("a", |r| {

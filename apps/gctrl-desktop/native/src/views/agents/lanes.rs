@@ -754,6 +754,7 @@ mod tests {
             Some("codex") => Harness::Codex,
             Some("hermes") => Harness::Hermes,
             Some("pi") => Harness::Pi,
+            Some("antigravity") => Harness::Antigravity,
             _ => Harness::ClaudeCode,
         }
     }
