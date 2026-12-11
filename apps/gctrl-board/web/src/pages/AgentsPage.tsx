@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { api } from "../api/client"
 import { AgentDetailPane } from "../components/AgentDetailPane"
 import { AgentRunCard } from "../components/AgentRunCard"
+import { AgentLayoutSwitch, AgentRunList } from "../components/AgentRunList"
 import { GatherDialog } from "../components/GatherDialog"
 import { LaneLinks } from "../components/LaneLinks"
 import { ProjectFilter } from "../components/ProjectFilter"
 import { useAgents } from "../hooks/useAgents"
+import { useAgentsListView } from "../hooks/useAgentsListView"
 import {
   AGENT_COLUMNS,
   AGENT_COLUMN_LABELS,
@@ -31,6 +33,8 @@ const COLUMN_ACCENT: Record<AgentColumn, string> = {
   resumable: "#71717a",
   done: "#3f3f46",
 }
+
+const NO_RUNS: AgentRun[] = []
 
 interface Props {
   onToast: (message: string, type?: "error" | "success") => void
@@ -68,6 +72,7 @@ export function AgentsPage({ onToast }: Props) {
   const [inspectedId, setInspectedId] = useState<string | null>(null)
 
   const { data, messages, loading, error, refresh } = useAgents({ includeHeadless, includeStale })
+  const view = useAgentsListView()
 
   const now = new Date()
   const nowMinute = Math.floor(now.getTime() / 60_000)
@@ -188,6 +193,7 @@ export function AgentsPage({ onToast }: Props) {
     <div className="flex flex-col h-[calc(100vh-3.5rem)] min-w-0" data-testid="agents-page">
       {/* ── Toolbar ── */}
       <div className="flex items-center gap-4 px-4 py-2 border-b border-zinc-800/80 text-[11px] font-mono">
+        <AgentLayoutSwitch layout={view.layout} onChange={view.setLayout} />
         <FilterToggle
           label="Show headless"
           checked={includeHeadless}
@@ -251,7 +257,30 @@ export function AgentsPage({ onToast }: Props) {
       </div>
 
       <div className="flex flex-1 min-h-0">
-        {/* The board scrolls both ways; the open pane takes its own width beside it. */}
+        {view.layout === "list" ? (
+          <AgentRunList
+            runs={data?.runs ?? NO_RUNS}
+            hasData={data !== null}
+            loading={loading}
+            error={error}
+            needsYou={needsYou}
+            hiddenProjects={hiddenProjects}
+            tab={view.tab}
+            onTabChange={view.setTab}
+            sort={view.sort}
+            onSort={view.sortBy}
+            now={now}
+            opening={opening}
+            onOpen={handleOpen}
+            selecting={selecting}
+            selected={selected}
+            queued={queued}
+            onSelect={toggleSelected}
+            inspectedId={inspectedId}
+            onInspect={inspect}
+          />
+        ) : (
+        /* The board scrolls both ways; the open pane takes its own width beside it. */
         <div className="flex-1 min-w-0 overflow-auto px-4 pb-6" data-testid="agents-board">
           <div className="min-w-min">
             {/* ── Column headers ── */}
@@ -323,6 +352,7 @@ export function AgentsPage({ onToast }: Props) {
             )}
           </div>
         </div>
+        )}
         <div
           data-testid="agent-detail-slot"
           aria-hidden={!inspected}
