@@ -9,12 +9,15 @@ export type AnalyticsTab =
   | "evals"
   | "contributions"
 
+/** The page switch on `/agents` (agent-panel.md § Board page). */
+export type AgentsView = "board" | "network" | "tasks"
+
 export type Route =
   | { page: "board"; projectKey: string | null; view: BoardView }
   | { page: "analytics"; tab: AnalyticsTab; sessionId: string | null }
   | { page: "settings"; section: "macos-spaces" }
   | { page: "schedule"; name: string | null; runId: string | null }
-  | { page: "agents" }
+  | { page: "agents"; view: AgentsView; runId: string | null }
   | { page: "new-agent" }
 
 export function parseRoute(pathname: string): Route {
@@ -25,7 +28,22 @@ export function parseRoute(pathname: string): Route {
 
   // /agents — every Claude Code / Codex run (agent-panel.md § Board page)
   if (pathname === "/agents" || pathname === "/agents/") {
-    return { page: "agents" }
+    return { page: "agents", view: "board", runId: null }
+  }
+
+  // /agents/network and /agents/tasks(/:runId) — the graph pages
+  if (pathname === "/agents/network" || pathname === "/agents/network/") {
+    return { page: "agents", view: "network", runId: null }
+  }
+  const agentTasks = pathname.match(/^\/agents\/tasks(?:\/([^/]+))?\/?$/)
+  if (agentTasks) {
+    let runId: string | null = null
+    try {
+      runId = agentTasks[1] ? decodeURIComponent(agentTasks[1]) : null
+    } catch {
+      runId = null
+    }
+    return { page: "agents", view: "tasks", runId }
   }
 
   // /analytics/sessions/:sessionId
@@ -72,7 +90,7 @@ export function parseRoute(pathname: string): Route {
   // /inbox and /inbox/:threadId — the inbox is deprecated (gctrl-inbox.md);
   // its links open the agents board, whose Needs you column lists open requests.
   if (/^\/inbox(\/|$)/.test(pathname)) {
-    return { page: "agents" }
+    return { page: "agents", view: "board", runId: null }
   }
 
   // /projects/:key(/gantt)?

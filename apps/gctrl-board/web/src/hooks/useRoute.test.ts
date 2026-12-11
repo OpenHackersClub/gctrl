@@ -48,9 +48,9 @@ describe("parseRoute — schedule routes (M1b)", () => {
   })
 
   it("sends deprecated inbox links to the agents board", () => {
-    expect(parseRoute("/inbox")).toEqual({ page: "agents" })
-    expect(parseRoute("/inbox/")).toEqual({ page: "agents" })
-    expect(parseRoute("/inbox/thread-123")).toEqual({ page: "agents" })
+    expect(parseRoute("/inbox")).toEqual({ page: "agents", view: "board", runId: null })
+    expect(parseRoute("/inbox/")).toEqual({ page: "agents", view: "board", runId: null })
+    expect(parseRoute("/inbox/thread-123")).toEqual({ page: "agents", view: "board", runId: null })
     expect(parseRoute("/inboxes")).toEqual({
       page: "board",
       projectKey: null,
@@ -93,8 +93,8 @@ describe("parseRoute — schedule routes (M1b)", () => {
 
 describe("parseRoute — agents route", () => {
   it("/agents → agents page", () => {
-    expect(parseRoute("/agents")).toEqual({ page: "agents" })
-    expect(parseRoute("/agents/")).toEqual({ page: "agents" })
+    expect(parseRoute("/agents")).toEqual({ page: "agents", view: "board", runId: null })
+    expect(parseRoute("/agents/")).toEqual({ page: "agents", view: "board", runId: null })
   })
 
   it("/agentsx stays on the board", () => {
@@ -106,6 +106,23 @@ describe("parseRoute — new agent", () => {
   it("/agents/new → the new-agent page; /agents stays the board", () => {
     expect(parseRoute("/agents/new")).toEqual({ page: "new-agent" })
     expect(parseRoute("/agents/new/")).toEqual({ page: "new-agent" })
-    expect(parseRoute("/agents")).toEqual({ page: "agents" })
+    expect(parseRoute("/agents")).toEqual({ page: "agents", view: "board", runId: null })
+  })
+})
+
+describe("parseRoute — agents graph pages", () => {
+  it("/agents/network → the network page", () => {
+    expect(parseRoute("/agents/network")).toEqual({ page: "agents", view: "network", runId: null })
+    expect(parseRoute("/agents/network/")).toEqual({ page: "agents", view: "network", runId: null })
+  })
+
+  it("/agents/tasks(/:runId) → the tasks page with the decoded run id", () => {
+    expect(parseRoute("/agents/tasks")).toEqual({ page: "agents", view: "tasks", runId: null })
+    expect(parseRoute("/agents/tasks/claude%3Aabc")).toEqual({
+      page: "agents",
+      view: "tasks",
+      runId: "claude:abc",
+    })
+    expect(parseRoute("/agents/tasks/%E0%A4%A")).toEqual({ page: "agents", view: "tasks", runId: null })
   })
 })

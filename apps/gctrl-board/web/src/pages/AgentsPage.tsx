@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { api } from "../api/client"
 import { AgentDetailPane } from "../components/AgentDetailPane"
+import { AgentNetworkView } from "../components/AgentNetworkView"
 import { AgentRunCard } from "../components/AgentRunCard"
 import { AgentLayoutSwitch, AgentRunList } from "../components/AgentRunList"
+import { AgentTasksView } from "../components/AgentTasksView"
 import { GatherDialog } from "../components/GatherDialog"
 import { LaneLinks } from "../components/LaneLinks"
 import { ProjectFilter } from "../components/ProjectFilter"
 import { useAgents } from "../hooks/useAgents"
 import { useAgentsListView } from "../hooks/useAgentsListView"
+import type { AgentsView as AgentsPageView } from "../hooks/useRoute"
 import {
   AGENT_COLUMNS,
   AGENT_COLUMN_LABELS,
@@ -38,6 +41,56 @@ const NO_RUNS: AgentRun[] = []
 
 interface Props {
   onToast: (message: string, type?: "error" | "success") => void
+  /** The page the URL names; `board` when absent. */
+  view?: AgentsPageView
+  /** The run the Tasks page shows. */
+  runId?: string | null
+  navigate?: (path: string) => void
+}
+
+const AGENTS_VIEWS: readonly { view: AgentsPageView; label: string; path: string }[] = [
+  { view: "board", label: "Board", path: "/agents" },
+  { view: "network", label: "Network", path: "/agents/network" },
+  { view: "tasks", label: "Tasks", path: "/agents/tasks" },
+]
+
+/** Board · Network · Tasks, each its own URL. */
+export function AgentsPage({ onToast, view = "board", runId = null, navigate }: Props) {
+  const go = (path: string) => {
+    if (navigate) navigate(path)
+  }
+  const openRun = (id: string) => go(`/agents/tasks/${encodeURIComponent(id)}`)
+  return (
+    <div className="flex flex-col h-[calc(100vh-3.5rem)] min-w-0">
+      <nav className="flex gap-1 px-4 pt-2 text-[11px] font-mono" aria-label="Agents pages">
+        {AGENTS_VIEWS.map((v) => (
+          <button
+            key={v.view}
+            type="button"
+            data-testid={`agents-page-${v.view}`}
+            aria-current={view === v.view ? "page" : undefined}
+            onClick={() =>
+              go(v.view === "tasks" && runId ? `${v.path}/${encodeURIComponent(runId)}` : v.path)
+            }
+            className={`px-3 py-1 border cursor-pointer ${
+              view === v.view
+                ? "border-emerald-500/50 text-emerald-300"
+                : "border-zinc-800 text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            {v.label}
+          </button>
+        ))}
+      </nav>
+      {view === "network" ? (
+        <AgentNetworkView onSelectRun={openRun} />
+      ) : view === "tasks" ? (
+        <AgentTasksView runId={runId} onSelectRun={openRun} />
+      ) : (
+        <AgentsBoard onToast={onToast} />
+      )}
+    </div>
+  )
 }
 
 /** Projects the operator hid from the board; a new project shows by default. */
@@ -58,7 +111,7 @@ function loadHiddenProjects(): Set<string> {
  * state columns × project swimlanes. Spec:
  * vault/specs/architecture/apps/agent-panel.md § Board page.
  */
-export function AgentsPage({ onToast }: Props) {
+function AgentsBoard({ onToast }: Pick<Props, "onToast">) {
   const [includeHeadless, setIncludeHeadless] = useState(false)
   const [includeStale, setIncludeStale] = useState(false)
   const [showDone, setShowDone] = useState(false)
@@ -190,7 +243,7 @@ export function AgentsPage({ onToast }: Props) {
   const gridTemplate = `repeat(4, minmax(220px, 1fr)) ${showDone ? "minmax(220px, 1fr)" : "7rem"}`
 
   return (
-    <div className="flex flex-col h-[calc(100vh-3.5rem)] min-w-0" data-testid="agents-page">
+    <div className="flex flex-col flex-1 min-h-0 min-w-0" data-testid="agents-page">
       {/* ── Toolbar ── */}
       <div className="flex items-center gap-4 px-4 py-2 border-b border-zinc-800/80 text-[11px] font-mono">
         <AgentLayoutSwitch layout={view.layout} onChange={view.setLayout} />
