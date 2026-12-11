@@ -277,15 +277,6 @@ impl AgentsView {
             .text_size(px(11.))
             .child(pages)
             .when(board, |this| this.child(layouts))
-            .child(
-                Button::new("agents-search")
-                    .label("Search ⌘K")
-                    .icon(IconName::Search)
-                    .outline()
-                    .xsmall()
-                    .tooltip("Search every session, stale and headless included — or start typing")
-                    .on_click(cx.listener(|this, _, window, cx| this.open_search("", window, cx))),
-            )
             .when(network, |this| this.child(ranges))
             .when(!network, |this| {
                 this.child(
@@ -318,20 +309,37 @@ impl AgentsView {
                     .text_color(hue::zinc(500))
                     .child(counts.filter(|_| board).unwrap_or_default()),
             )
-            .when(self.page != Page::Tasks, |this| {
-                this.child(
-                    Popover::new("project-filter")
-                        .anchor(Anchor::TopRight)
-                        .trigger(
-                            Button::new("project-filter-button")
-                                .label(filter_label)
-                                .xsmall()
-                                .when(filtered, |b| b.primary())
-                                .when(!filtered, |b| b.outline()),
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(
+                        Button::new("agents-search")
+                            .label("Search ⌘K")
+                            .icon(IconName::Search)
+                            .outline()
+                            .xsmall()
+                            .tooltip(
+                                "Search every session, stale and headless included — or start typing",
+                            )
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.open_search("", window, cx)),
+                            ),
+                    )
+                    .when(self.page != Page::Tasks, |this| {
+                        this.child(
+                            Popover::new("project-filter")
+                                .anchor(Anchor::TopRight)
+                                .trigger(
+                                    Button::new("project-filter-button")
+                                        .label(filter_label)
+                                        .xsmall()
+                                        .when(filtered, |b| b.primary())
+                                        .when(!filtered, |b| b.outline()),
+                                )
+                                .content(move |_, _, _| filter.clone()),
                         )
-                        .content(move |_, _, _| filter.clone()),
-                )
-            })
+                    }),
+            )
             .when(board, |this| this.child(select))
             .when_some(
                 self.error.as_ref().filter(|_| self.data.is_some()),

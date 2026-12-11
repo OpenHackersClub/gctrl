@@ -1860,6 +1860,28 @@ fn cmd_k_searches_stale_runs_and_shift_enter_shows_the_map(cx: &mut TestAppConte
     draw(cx, window);
 }
 
+/// The bounds of the element registered as `id` in the last frame.
+fn bounds(
+    cx: &mut TestAppContext,
+    window: Window_,
+    id: &str,
+) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+    let id = gpui_kit::ElementId::Name(SharedString::from(id.to_string()));
+    cx.update_window(window.into(), |_, window, _| window.find(id).bounds())
+        .unwrap()
+}
+
+#[gpui_kit::test]
+fn the_search_button_sits_beside_the_project_selector(cx: &mut TestAppContext) {
+    let (_fake, window, _view) = search_setup(cx);
+    let search = bounds(cx, window, "agents-search");
+    let projects = bounds(cx, window, "project-filter-button");
+    // Same row, Search directly left of Projects with only the 4 px gap.
+    assert!(search.top() < projects.bottom() && projects.top() < search.bottom());
+    assert!(search.right() <= projects.left());
+    assert!(projects.left() - search.right() <= px(4.));
+}
+
 #[gpui_kit::test]
 fn arrow_keys_move_the_selection_and_a_click_opens_a_result(cx: &mut TestAppContext) {
     let (fake, window, view) = search_setup(cx);
