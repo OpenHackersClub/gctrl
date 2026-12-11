@@ -22,6 +22,11 @@ export const HARNESS_MARK: Record<AgentRun["harness"], { label: string; classNam
     className: "bg-teal-500/10 text-teal-300 border-teal-500/25",
     title: "Pi",
   },
+  antigravity: {
+    label: "AG",
+    className: "bg-indigo-500/10 text-indigo-300 border-indigo-500/25",
+    title: "Antigravity",
+  },
 }
 
 /** Left-border accent per column — same palette family as the issue board. */

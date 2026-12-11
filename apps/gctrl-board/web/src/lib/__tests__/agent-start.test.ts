@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
+import { HARNESS_MARK } from "../../components/AgentRunCard"
 import {
+  HARNESS_LABEL,
   filterProjects,
   shortenHome,
   startErrorMessage,
@@ -53,5 +55,13 @@ describe("start toasts", () => {
     expect(startErrorMessage(new Error("404: unknown project"))).toMatch(/no checkout/)
     expect(startErrorMessage(new Error("413: prompt is over 64 KiB"))).toMatch(/64 KiB/)
     expect(startErrorMessage(new Error("502: osascript"))).toBe("Start failed: 502: osascript")
+  })
+})
+
+describe("harness marks", () => {
+  it("names every harness the kernel lists, Antigravity included", () => {
+    expect(HARNESS_LABEL.antigravity).toBe("Antigravity")
+    expect(HARNESS_MARK.antigravity.label).toBe("AG")
+    expect(Object.keys(HARNESS_MARK).sort()).toEqual(Object.keys(HARNESS_LABEL).sort())
   })
 })
