@@ -355,7 +355,7 @@ export function App() {
         ) : route.page === "settings" ? (
           <MacosSpacesPage />
         ) : route.page === "agents" ? (
-          <AgentsPage onToast={addToast} />
+          <AgentsPage onToast={addToast} view={route.view} runId={route.runId} navigate={navigate} />
         ) : route.page === "new-agent" ? (
           <NewAgentPage onToast={addToast} />
         ) : (

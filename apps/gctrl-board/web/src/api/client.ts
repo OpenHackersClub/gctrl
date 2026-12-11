@@ -1,3 +1,4 @@
+import type { AgentGraphResponse, AgentTaskGraph } from "../lib/agent-graph"
 import type {
   AcceptanceRollup,
   AgentGatherResult,
@@ -306,6 +307,13 @@ export const api = {
         method: "POST",
         body: JSON.stringify({ ids, close_old: opts.closeOld }),
       }),
+    /** Runs and the messages and hand-offs between them, aggregated per pair and kind. */
+    graph: () => request<AgentGraphResponse>("/api/agents/graph"),
+    /** One run's goal, steps, tasks, sub-agents, peers, hand-offs, refs and captures. */
+    tasks: (id: string) => request<AgentTaskGraph>(`/api/agents/${encodeURIComponent(id)}/tasks`),
+    /** URL of a capture's image bytes; the browser loads it through the same proxy. */
+    captureUrl: (id: string, capture: string) =>
+      `/api/agents/${encodeURIComponent(id)}/captures/${encodeURIComponent(capture)}`,
     cancelGather: (id: string) =>
       request<null>(`/api/agents/${encodeURIComponent(id)}/gather`, { method: "DELETE" }),
   },
