@@ -7,7 +7,7 @@
 //! - Every other scheme (`file:`, `smb:`, `javascript:`, app schemes), and
 //!   any URL with whitespace or control characters, is refused.
 
-use gpui_kit::App;
+use gpui::App;
 
 /// The `host[:port]` part of `rest` (the URL after `scheme://`).
 fn authority(rest: &str) -> &str {

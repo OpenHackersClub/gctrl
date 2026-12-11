@@ -13,14 +13,14 @@ use crate::kernel::api::agents::{self, AgentRun, LiveStatus, MapHandoff, Session
 use crate::platform::external_url;
 use crate::ui::{self, hue, time};
 use chrono::{DateTime, Utc};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
     AnyElement, ClipboardItem, Context, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window,
     div, px, relative,
 };
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use std::collections::HashSet;
 
 pub const PANE_WIDTH: f32 = 480.;
@@ -83,7 +83,7 @@ fn type_color(kind: &str) -> Hsla {
     }
 }
 
-fn section(title: impl Into<SharedString>) -> gpui_kit::Div {
+fn section(title: impl Into<SharedString>) -> gpui::Div {
     v_flex().gap_1p5().child(
         div()
             .text_size(px(10.))
@@ -92,7 +92,7 @@ fn section(title: impl Into<SharedString>) -> gpui_kit::Div {
     )
 }
 
-fn field(label: &'static str, value: impl Into<SharedString>, color: Hsla) -> gpui_kit::Div {
+fn field(label: &'static str, value: impl Into<SharedString>, color: Hsla) -> gpui::Div {
     h_flex()
         .items_start()
         .gap_2()

@@ -6,7 +6,7 @@
 use super::client::KernelClient;
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-use gpui_kit::{AsyncApp, Context, Task};
+use gpui::{AsyncApp, Context, Task};
 use std::io::BufRead;
 use std::sync::Arc;
 use std::time::Duration;

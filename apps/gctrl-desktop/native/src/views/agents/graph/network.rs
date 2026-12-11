@@ -13,13 +13,13 @@ use crate::ui::{self, hue, time};
 use crate::views::agents::AgentsView;
 use crate::views::agents::board::column_accent;
 use chrono::{DateTime, Utc};
-use gpui_kit::base::TestSupportExt as _;
-use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{h_flex, v_flex};
-use gpui_kit::{
+use gpui::{
     AnyElement, ClickEvent, Context, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
+use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{h_flex, v_flex};
 
 /// How far an edge curves away from the straight line.
 const BOW: f32 = 26.;
@@ -244,7 +244,7 @@ impl AgentsView {
     }
 }
 
-fn legend(label: &'static str, color: Hsla) -> gpui_kit::Div {
+fn legend(label: &'static str, color: Hsla) -> gpui::Div {
     h_flex()
         .gap_1p5()
         .child(div().w(px(14.)).h(px(2.)).mt(px(7.)).bg(color))

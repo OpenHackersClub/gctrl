@@ -7,10 +7,10 @@ use crate::kernel::fake::FakeKernel;
 use crate::shell::{Route, Workspace};
 use crate::testing;
 use crate::ui::time;
+use gpui::{AppContext as _, Entity, TestAppContext, WindowHandle};
 use gpui_kit::base::Root;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -145,7 +145,7 @@ fn gets(fake: &FakeKernel, path: &str) -> usize {
     fake.sent_to(Method::Get, path).len()
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn shows_kernel_starting_until_the_first_load(cx: &mut TestAppContext) {
     let fake = kernel_with(&[("audit.nightly", true)]);
     testing::init(cx, fake);
@@ -165,7 +165,7 @@ fn shows_kernel_starting_until_the_first_load(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn loaded_state_shows_kpis_cards_and_sparklines(cx: &mut TestAppContext) {
     let fake = kernel_with(&[("audit.nightly", true), ("gap.weekly", false)]);
     fake.on_get(
@@ -212,7 +212,7 @@ fn loaded_state_shows_kpis_cards_and_sparklines(cx: &mut TestAppContext) {
     assert_eq!(toasts(cx, window), 0);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn empty_state_when_no_routines(cx: &mut TestAppContext) {
     let fake = Arc::new(FakeKernel::new());
     fake.on_get(api::PATH, json!({ "schedules": [] }));
@@ -225,7 +225,7 @@ fn empty_state_when_no_routines(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn error_state_with_retry_before_any_data(cx: &mut TestAppContext) {
     let fake = Arc::new(FakeKernel::new());
     fake.fail(
@@ -265,7 +265,7 @@ fn error_state_with_retry_before_any_data(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn polls_every_30s_and_keeps_data_when_a_poll_fails(cx: &mut TestAppContext) {
     let fake = kernel_with(&[("audit.nightly", true)]);
     let (window, _) = open(cx, fake.clone(), None, None);
@@ -298,7 +298,7 @@ fn polls_every_30s_and_keeps_data_when_a_poll_fails(cx: &mut TestAppContext) {
     assert_eq!(toasts(cx, window), 0);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn run_now_posts_and_refreshes(cx: &mut TestAppContext) {
     let fake = kernel_with(&[("audit.nightly", true)]);
     let run_now = api::run_now_path("audit.nightly");
@@ -318,7 +318,7 @@ fn run_now_posts_and_refreshes(cx: &mut TestAppContext) {
     assert_eq!(toasts(cx, window), 1);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn run_now_failure_toasts_and_keeps_data(cx: &mut TestAppContext) {
     let fake = kernel_with(&[("audit.nightly", true)]);
     let run_now = api::run_now_path("audit.nightly");
@@ -338,7 +338,7 @@ fn run_now_failure_toasts_and_keeps_data(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn toggle_disables_enabled_and_enables_disabled(cx: &mut TestAppContext) {
     let fake = kernel_with(&[("audit.nightly", true), ("gap.weekly", false)]);
     let disable = api::disable_path("audit.nightly");
@@ -367,7 +367,7 @@ fn toggle_disables_enabled_and_enables_disabled(cx: &mut TestAppContext) {
     assert_eq!(gets(&fake, api::PATH), 3, "each toggle refreshes");
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn route_opens_the_routine_and_the_run(cx: &mut TestAppContext) {
     let fake = kernel_with(&[("audit.nightly", true)]);
     fake.on_get(
@@ -400,7 +400,7 @@ fn route_opens_the_routine_and_the_run(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn drawer_shows_empty_and_error_states(cx: &mut TestAppContext) {
     let fake = kernel_with(&[("audit.nightly", true), ("gap.weekly", true)]);
     fake.fail(
@@ -424,7 +424,7 @@ fn drawer_shows_empty_and_error_states(cx: &mut TestAppContext) {
     assert_eq!(toasts(cx, window), 1);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_route_naming_an_unknown_routine_shows_no_drawer(cx: &mut TestAppContext) {
     let fake = kernel_with(&[("audit.nightly", true)]);
     fake.on_get(&drawer_path("gone"), run_list("gone", vec![]));
@@ -435,7 +435,7 @@ fn a_route_naming_an_unknown_routine_shows_no_drawer(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn selecting_a_routine_and_a_run_updates_the_route(cx: &mut TestAppContext) {
     let fake = kernel_with(&[("audit.nightly", true)]);
     fake.on_get(

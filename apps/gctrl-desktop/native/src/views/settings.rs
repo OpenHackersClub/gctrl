@@ -11,16 +11,17 @@ use crate::kernel::api::macos::{self as api, Os, Permission, PlatformHealth, Spa
 use crate::kernel::{self, KernelError};
 use crate::shell::{Nav, toast};
 use crate::ui::{self, hue};
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, Window, div, px,
+};
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Disableable as _, Sizable as _};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, TestSupportExt as _, Window, div, px,
-};
 use std::time::Duration;
 
 pub const POLL_EVERY: Duration = Duration::from_secs(5);
@@ -282,7 +283,7 @@ fn heading() -> impl IntoElement {
         .child("macOS Spaces")
 }
 
-fn small(text: impl Into<SharedString>, color: gpui_kit::Hsla) -> gpui_kit::Div {
+fn small(text: impl Into<SharedString>, color: gpui::Hsla) -> gpui::Div {
     div().text_xs().text_color(color).child(text.into())
 }
 

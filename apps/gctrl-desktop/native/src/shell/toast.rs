@@ -3,9 +3,9 @@
 //! Client, rule 5).
 
 use crate::kernel::KernelError;
+use gpui::{App, SharedString, Window};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::Notification;
-use gpui_kit::{App, SharedString, Window};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 

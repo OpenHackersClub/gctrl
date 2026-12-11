@@ -38,12 +38,12 @@ use crate::shell::{Nav, toast};
 use chrono::{DateTime, Utc};
 use filter::ProjectFilter;
 use gather::GatherDialog;
-use gpui_kit::component::WindowExt as _;
-use gpui_kit::{
+use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable, ListAlignment,
     ListState, ParentElement as _, Render, SharedString, Task, UniformListScrollHandle, WeakEntity,
     Window, px,
 };
+use gpui_kit::component::WindowExt as _;
 use graph::{Graphs, Page};
 use lanes::{
     GatherStage, Lane, ProjectOption, Toast, ToastKind, build_lanes, gather_error_message,
@@ -709,11 +709,7 @@ impl Focusable for AgentsView {
 }
 
 impl Render for AgentsView {
-    fn render(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl gpui_kit::IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let now = Utc::now();
         self.rendered_minute = minute(now);
         self.now = now;

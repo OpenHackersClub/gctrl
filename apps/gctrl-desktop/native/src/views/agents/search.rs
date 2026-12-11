@@ -16,18 +16,18 @@ use crate::kernel;
 use crate::kernel::api::agents::{self, AgentRun};
 use crate::ui::{hue, shorten_home, time};
 use chrono::Utc;
-use gpui_kit::base::TestSupportExt as _;
-use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
     AppContext as _, ClickEvent, Context, Entity, FontWeight, HighlightStyle,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, ScrollHandle,
     SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, Task,
     WeakEntity, Window, div, px,
 };
+use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{h_flex, v_flex};
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -455,7 +455,7 @@ impl SessionSearch {
         self.query.update(cx, |q, cx| q.focus(window, cx));
     }
 
-    pub fn query(&self, cx: &gpui_kit::App) -> String {
+    pub fn query(&self, cx: &gpui::App) -> String {
         self.query.read(cx).value().to_string()
     }
 
@@ -570,7 +570,7 @@ impl SessionSearch {
             .border_color(if active {
                 hue::emerald()
             } else {
-                gpui_kit::transparent_black()
+                gpui::transparent_black()
             })
             .when(active, |d| d.bg(hue::zinc(800).opacity(0.6)))
             .hover(|d| d.bg(hue::zinc(900)))

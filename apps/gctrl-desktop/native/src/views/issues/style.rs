@@ -4,7 +4,7 @@
 use crate::kernel::api::board::IssueStatus;
 use crate::ui::hue;
 use chrono::Local;
-use gpui_kit::{Hsla, rgb};
+use gpui::{Hsla, rgb};
 
 /// The five kanban columns, in order. Cancelled issues have no column.
 pub const VISIBLE_STATUSES: [IssueStatus; 5] = [

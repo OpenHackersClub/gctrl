@@ -19,7 +19,7 @@ The rest of `apps/gctrl-desktop/` supports the crate:
 ```
 apps/gctrl-desktop/native/
 ├── Cargo.toml
-├── rust-toolchain.toml       # Rust 1.100.1; builds gpui-pre 0.3.16
+├── rust-toolchain.toml       # Rust 1.100.1; builds gpui 0.3.0
 ├── Info.plist                # bundle template: identifier, scheme, version
 ├── entitlements.plist        # hardened runtime, no JIT entitlements
 ├── assets/                   # status-item template icon
@@ -55,7 +55,8 @@ apps/gctrl-desktop/native/
 
 | Crate | Version | Use |
 | --- | --- | --- |
-| `gpui-kit` | `=0.13.0` | GPUI (`gpui-pre` 0.3.16), `gpui-component` 0.13 and the Lucide icon assets, pinned together. Components: input, textarea, table, virtual list, select, dialog, sheet, popover, tabs, scroll, Markdown text view, chart, theme, notifications. The app does not depend on the crates.io `gpui` crate (0.3.0, from zed-industries/gpui): no gpui-kit release builds on it ([#276](https://github.com/OpenHackersClub/gctrl/issues/276)). |
+| `gpui` | `=0.3.0` | The GPUI framework from crates.io (zed-industries/gpui). The app and `gpui-kit` resolve to this one copy, so their types are shared. The `test-support` feature is a dev-dependency. |
+| `gpui-kit` | `=0.13.0`, git rev `770b57d` | `gpui-component` 0.13, `gpui-base` and the Lucide icon assets, built on `gpui` 0.3.0. Pinned to a commit of the `longbridge/gpui-kit` main branch, because the 0.13.0 release on crates.io bundles `gpui-pre` 0.3.16 and no release builds on `gpui`. `deny.toml` allows that one git source and requires a `rev`. The pin moves to a crates.io release once one builds on `gpui`. Components: input, textarea, table, virtual list, select, dialog, sheet, popover, tabs, scroll, Markdown text view, chart, theme, notifications. |
 | `tray-icon` | `0.27` | NSStatusItem; GPUI has no status-item API |
 | `muda` | `0.22` | The status item's NSMenu and its click events |
 | `ureq` | `3` | Blocking HTTP and SSE reads on the GPUI background executor; no Tokio runtime. The `rustls` feature with the bundled Mozilla roots serves the HTTPS update feed |
@@ -67,7 +68,7 @@ apps/gctrl-desktop/native/
 | `hmac`, `getrandom` | `0.12`, `0.3` | Kernel token proof: HMAC-SHA256 check and the random nonce |
 | `regex`, `chrono`, `futures`, `libc`, `log` | — | Route and URL patterns, timestamps, channels, signals, logging |
 
-`gpui-pre` 0.3.16 provides `set_activation_policy`, `show_system_notification`, `set_menus`, `set_dock_menu`, `on_open_urls`, `on_reopen`, `prompt_for_paths`, `QuitMode::Explicit` and AccessKit integration. `gpui-kit` moves GPUI, `gpui-base`, `gpui-component` and the assets together, so an upgrade is one version bump in one PR.
+`gpui` 0.3.0 provides `set_activation_policy`, `show_system_notification`, `set_menus`, `set_dock_menu`, `on_open_urls`, `on_reopen`, `prompt_for_paths`, `QuitMode::Explicit` and AccessKit integration. `gpui-kit` moves `gpui-base`, `gpui-component` and the assets together; its `gpui` requirement and the app's `gpui` pin stay equal, so an upgrade is one version bump of both in one PR.
 
 `tray-icon` and `muda` deliver menu events while GPUI owns the `NSApplication` run loop: the `muda` event handler sends each clicked item's id over a channel, and a task on the GPUI foreground executor reads it.
 

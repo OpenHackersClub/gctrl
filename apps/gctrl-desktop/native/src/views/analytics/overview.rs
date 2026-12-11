@@ -10,11 +10,11 @@ use crate::kernel::api::analytics::{
 use crate::kernel::sse::{self, SseEvent};
 use crate::kernel::{self, KernelError};
 use crate::ui::{self, hue};
-use gpui_kit::component::button::Button;
-use gpui_kit::{
+use gpui::{
     AnyWindowHandle, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, StatefulInteractiveElement as _, Styled as _, Task, Window, div, px,
 };
+use gpui_kit::component::button::Button;
 
 /// Everything the tab shows, loaded together as the SPA's `Promise.all`.
 #[derive(Debug, Clone, PartialEq)]

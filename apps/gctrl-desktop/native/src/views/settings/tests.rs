@@ -4,10 +4,10 @@ use super::*;
 use crate::kernel::Method;
 use crate::kernel::fake::FakeKernel;
 use crate::testing;
+use gpui::{TestAppContext, WindowHandle};
 use gpui_kit::base::Root;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{TestAppContext, WindowHandle};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -80,7 +80,7 @@ fn toasts(cx: &mut TestAppContext, window: WindowHandle<Root>) -> usize {
     .unwrap()
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn shows_kernel_starting_then_permission_capabilities_and_spaces(cx: &mut TestAppContext) {
     let fake = kernel("denied");
     testing::init(cx, fake.clone());
@@ -114,7 +114,7 @@ fn shows_kernel_starting_then_permission_capabilities_and_spaces(cx: &mut TestAp
     assert_eq!(toasts(cx, window), 0);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn error_state_with_retry_before_any_data(cx: &mut TestAppContext) {
     let fake = Arc::new(FakeKernel::new());
     fake.fail(Method::Get, api::HEALTH_PATH, 502, "");
@@ -138,7 +138,7 @@ fn error_state_with_retry_before_any_data(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn polls_every_5s_and_keeps_data_when_a_poll_fails(cx: &mut TestAppContext) {
     let fake = kernel("denied");
     let (window, _) = open(cx, fake.clone());
@@ -164,7 +164,7 @@ fn polls_every_5s_and_keeps_data_when_a_poll_fails(cx: &mut TestAppContext) {
     assert_eq!(toasts(cx, window), 1);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn granted_not_promptable_and_other_os_states(cx: &mut TestAppContext) {
     let fake = kernel("granted");
     let (window, _) = open(cx, fake.clone());
@@ -200,7 +200,7 @@ fn granted_not_promptable_and_other_os_states(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn grant_button_posts_the_accessibility_prompt(cx: &mut TestAppContext) {
     let fake = kernel("not_requested");
     fake.on_post(api::PROMPT_PATH, json!({"accessibility": "granted"}));
@@ -220,7 +220,7 @@ fn grant_button_posts_the_accessibility_prompt(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(!view.read(cx).prompting));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn rename_saves_on_enter(cx: &mut TestAppContext) {
     let fake = kernel("granted");
     let path = api::name_path(5);
@@ -252,7 +252,7 @@ fn rename_saves_on_enter(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn rename_escape_and_blank_send_nothing(cx: &mut TestAppContext) {
     let fake = kernel("granted");
     let (window, view) = open(cx, fake.clone());
@@ -278,7 +278,7 @@ fn rename_escape_and_blank_send_nothing(cx: &mut TestAppContext) {
     assert!(fake.sent_to(Method::Post, &api::name_path(6)).is_empty());
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn rename_failure_keeps_the_editor_open(cx: &mut TestAppContext) {
     let fake = kernel("granted");
     let path = api::name_path(6);
@@ -307,7 +307,7 @@ fn rename_failure_keeps_the_editor_open(cx: &mut TestAppContext) {
     assert_eq!(toasts(cx, window), 1);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn clear_deletes_the_label(cx: &mut TestAppContext) {
     let fake = kernel("granted");
     let path = api::name_path(7);
@@ -321,7 +321,7 @@ fn clear_deletes_the_label(cx: &mut TestAppContext) {
     assert_eq!(fake.sent_to(Method::Get, api::SPACES_PATH).len(), 2);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn switch_posts_and_surfaces_kernel_errors(cx: &mut TestAppContext) {
     let fake = kernel("granted");
     let ok = api::switch_path(7);

@@ -2,7 +2,7 @@
 //! arrowhead per edge, on a canvas that covers the graph's content area.
 
 use super::geometry::{Curve, Pt, arrow};
-use gpui_kit::{Hsla, IntoElement, PathBuilder, Pixels, Point, Styled as _, canvas, point, px};
+use gpui::{Hsla, IntoElement, PathBuilder, Pixels, Point, Styled as _, canvas, point, px};
 
 /// One edge to paint, in the content area's coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]

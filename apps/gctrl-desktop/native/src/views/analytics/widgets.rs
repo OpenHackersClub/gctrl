@@ -5,12 +5,12 @@ use crate::kernel::KernelError;
 use crate::kernel::api::analytics::{CreatedBy, SessionStatus};
 use crate::shell::toast;
 use crate::ui::{self, hue};
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::button::{Toggle, ToggleGroup};
-use gpui_kit::{
+use gpui::{
     AnyElement, AnyWindowHandle, App, Div, FontWeight, Hsla, IntoElement, ParentElement as _,
     SharedString, Styled as _, Window, div, px, relative,
 };
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::{Toggle, ToggleGroup};
 
 /// Monospace face for ids, prompts and numbers.
 pub const MONO: &str = "Menlo";

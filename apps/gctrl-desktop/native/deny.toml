@@ -47,5 +47,7 @@ wildcards = "deny"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+required-git-spec = "rev"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = []
+# gpui-kit is pinned by commit SHA to longbridge/gpui-kit on crates.io gpui =0.3.0.
+allow-git = ["https://github.com/longbridge/gpui-kit"]

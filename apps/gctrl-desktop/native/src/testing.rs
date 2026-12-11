@@ -1,12 +1,12 @@
-//! Helpers for `#[gpui_kit::test]` view tests: a window with the app's
+//! Helpers for `#[gpui::test]` view tests: a window with the app's
 //! theme and a `FakeKernel` installed as the kernel.
 
 use crate::kernel::{Kernel, fake::FakeKernel};
-use gpui_kit::base::Root;
-use gpui_kit::{
+use gpui::{
     App, AppContext as _, Bounds, Entity, Point, Render, TestAppContext, Window, WindowBounds,
     WindowHandle, WindowOptions, px, size,
 };
+use gpui_kit::base::Root;
 use std::sync::Arc;
 
 /// Initialize components, theme and menus' actions, and install `fake`.
@@ -47,7 +47,7 @@ pub fn open<V: Render>(
 /// `open` for a view built with `cx.new`.
 pub fn open_view<V: Render + 'static>(
     cx: &mut TestAppContext,
-    build: impl FnOnce(&mut Window, &mut gpui_kit::Context<V>) -> V + 'static,
+    build: impl FnOnce(&mut Window, &mut gpui::Context<V>) -> V + 'static,
 ) -> (WindowHandle<Root>, Entity<V>) {
     open(cx, |window, cx| cx.new(|cx| build(window, cx)))
 }

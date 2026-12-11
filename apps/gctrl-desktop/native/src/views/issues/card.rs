@@ -4,12 +4,12 @@
 use super::style::{Priority, actor_prefix};
 use crate::kernel::api::board::{AcceptanceRollup, Issue, IssueStatus};
 use crate::ui::hue;
-use gpui_kit::component::{h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
     Context, Div, FontWeight, Hsla, IntoElement, ParentElement as _, Render, SharedString,
     Styled as _, Window, div, px, rgb,
 };
+use gpui_kit::component::{h_flex, v_flex};
 
 /// The value a dragged card carries to the column it is dropped on.
 #[derive(Debug, Clone)]

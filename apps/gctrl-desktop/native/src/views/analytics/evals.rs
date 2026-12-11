@@ -7,14 +7,14 @@ use crate::kernel::api::analytics::{self as api, AlertRule, ScoreSummary, Stream
 use crate::kernel::sse::{self, SseEvent};
 use crate::kernel::{self, KernelError};
 use crate::ui::{self, hue};
-use gpui_kit::component::button::Button;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Disableable as _, Sizable as _};
-use gpui_kit::{
+use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Div, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
     Subscription, Task, Window, div, px,
 };
+use gpui_kit::component::button::Button;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{Disableable as _, Sizable as _};
 
 /// The state of the score lookup.
 #[derive(Debug, Clone, PartialEq)]

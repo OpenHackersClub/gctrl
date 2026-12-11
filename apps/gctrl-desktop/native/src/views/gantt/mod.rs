@@ -25,14 +25,15 @@ use geom::{
     DEFAULT_SPAN_DAYS, Rect, ZoomMode, add_days, bar_rect, column_date_at, day_ticks, days_between,
     snap_delta_days,
 };
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Selectable as _, Sizable as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
     AnyElement, AppContext as _, Context, Div, DragMoveEvent, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _, Window, div, px, rgb,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, div, px, rgb,
 };
+use gpui_kit::TestSupportExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{Selectable as _, Sizable as _, h_flex, v_flex};
 
 const ROW_HEIGHT: f32 = 40.;
 const SWIMLANE_HEADER_WIDTH: f32 = 160.;
@@ -444,7 +445,7 @@ impl GanttView {
 
     fn press(
         cx: &mut Context<Self>,
-    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut gpui_kit::App) + 'static {
+    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
         cx.listener(|this, ev: &MouseDownEvent, _, _| this.press_x = Some(f32::from(ev.position.x)))
     }
 

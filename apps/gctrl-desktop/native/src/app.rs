@@ -10,7 +10,7 @@ use crate::shell::{Route, menus, windows};
 use crate::{kernel, ui};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-use gpui_kit::{App, AsyncApp, Entity, Global, PathPromptOptions, QuitMode};
+use gpui::{App, AsyncApp, Entity, Global, PathPromptOptions, QuitMode};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 

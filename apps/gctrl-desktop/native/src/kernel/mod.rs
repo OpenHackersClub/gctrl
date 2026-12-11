@@ -13,7 +13,7 @@ pub use client::{
     HttpKernel, KernelClient, KernelError, KernelExt, KernelResult, Method, Request, encode,
 };
 
-use gpui_kit::{App, AsyncApp, Context, Global, Task, Window};
+use gpui::{App, AsyncApp, Context, Global, Task, Window};
 use std::sync::Arc;
 use std::time::Duration;
 

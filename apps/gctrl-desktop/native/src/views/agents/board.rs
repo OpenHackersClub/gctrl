@@ -12,6 +12,12 @@ use crate::kernel::api::agents::{AgentRun, Harness};
 use crate::platform::external_url;
 use crate::ui::{self, hue, time};
 use chrono::{DateTime, Utc};
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    Anchor, AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, list, px, rgb, uniform_list,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -19,12 +25,6 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    Anchor, AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, list, px, rgb, uniform_list,
-};
 use std::ops::Range;
 
 /// Width of a state column; the board scrolls horizontally below it.
