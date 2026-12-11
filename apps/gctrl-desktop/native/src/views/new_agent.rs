@@ -9,14 +9,14 @@ use crate::kernel::api::start::{
 use crate::kernel::{self, KernelError};
 use crate::shell::{Nav, toast};
 use crate::ui::{self, hue, time};
-use gpui_kit::component::Disableable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::{
+use gpui::{
     App, AppContext as _, Context, Entity, FontWeight, Global, InteractiveElement as _,
     IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px,
 };
+use gpui_kit::component::Disableable as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -342,12 +342,12 @@ impl NewAgentView {
                             .border_color(if active {
                                 hue::emerald()
                             } else {
-                                gpui_kit::transparent_black()
+                                gpui::transparent_black()
                             })
                             .when(active, |d| d.bg(hue::emerald().opacity(0.1)))
                             .hover(|d| d.bg(hue::zinc(900)))
                             .on_click(cx.listener(
-                                move |this, ev: &gpui_kit::ClickEvent, window, cx| {
+                                move |this, ev: &gpui::ClickEvent, window, cx| {
                                     this.project = Some(key.clone());
                                     if ev.click_count() >= 2 {
                                         this.prompt.update(cx, |p, cx| p.focus(window, cx));
@@ -449,8 +449,8 @@ impl NewAgentView {
     }
 }
 
+use gpui::prelude::FluentBuilder as _;
 use gpui_kit::TestSupportExt as _;
-use gpui_kit::prelude::FluentBuilder as _;
 
 impl Render for NewAgentView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -569,7 +569,7 @@ mod tests {
     use crate::kernel::Method;
     use crate::kernel::fake::FakeKernel;
     use crate::testing;
-    use gpui_kit::TestAppContext;
+    use gpui::TestAppContext;
     use gpui_kit::test::TestWindowExt as _;
     use serde_json::json;
     use std::sync::Arc;
@@ -664,7 +664,7 @@ mod tests {
         dir
     }
 
-    #[gpui_kit::test]
+    #[gpui::test]
     fn starts_the_chosen_harness_in_the_chosen_project(cx: &mut TestAppContext) {
         let fake = Arc::new(FakeKernel::new());
         fake.on_get(start::PROJECTS_PATH, options());
@@ -710,7 +710,7 @@ mod tests {
         });
     }
 
-    #[gpui_kit::test]
+    #[gpui::test]
     fn restores_the_last_choice_and_keeps_the_prompt_when_the_start_fails(cx: &mut TestAppContext) {
         let fake = Arc::new(FakeKernel::new());
         fake.on_get(start::PROJECTS_PATH, options());
@@ -750,7 +750,7 @@ mod tests {
         });
     }
 
-    #[gpui_kit::test]
+    #[gpui::test]
     fn an_unreachable_kernel_shows_the_error_with_retry(cx: &mut TestAppContext) {
         let fake = Arc::new(FakeKernel::new());
         fake.fail(Method::Get, start::PROJECTS_PATH, 502, "");

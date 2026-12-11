@@ -18,16 +18,17 @@ use crate::kernel::{self, KernelError, KernelResult};
 use crate::shell::{Nav, toast};
 use crate::ui::{self, hue};
 use chrono::{DateTime, Local, Utc};
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, App, Context, FontWeight, Global, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Task,
+    Window, div, px, relative,
+};
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    AnyElement, App, Context, FontWeight, Global, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Task,
-    TestSupportExt as _, Window, div, px, relative,
-};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -396,14 +397,14 @@ fn caption(text: &str) -> impl IntoElement {
         .child(text.to_uppercase())
 }
 
-fn faint(text: impl Into<SharedString>) -> gpui_kit::Div {
+fn faint(text: impl Into<SharedString>) -> gpui::Div {
     div()
         .text_size(px(11.))
         .text_color(hue::zinc(500).opacity(0.7))
         .child(text.into())
 }
 
-fn card() -> gpui_kit::Div {
+fn card() -> gpui::Div {
     div()
         .p_4()
         .rounded(px(6.))

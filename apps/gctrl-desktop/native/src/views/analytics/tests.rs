@@ -8,9 +8,9 @@ use crate::kernel::fake::FakeKernel;
 use crate::kernel::sse::SseEvent;
 use crate::shell::Workspace;
 use crate::testing;
+use gpui::{SharedString, TestAppContext, WindowHandle};
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{SharedString, TestAppContext, WindowHandle};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -118,7 +118,7 @@ fn gets(k: &FakeKernel, path: &str) -> usize {
 
 // ───────────────────────── Overview ─────────────────────────
 
-#[gpui_kit::test]
+#[gpui::test]
 fn overview_shows_kpis_and_cost_tables(cx: &mut TestAppContext) {
     let k = setup(cx);
     stub_overview(&k);
@@ -138,7 +138,7 @@ fn overview_shows_kpis_and_cost_tables(cx: &mut TestAppContext) {
     render(cx, window);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn overview_with_no_synced_data_offers_sync_now(cx: &mut TestAppContext) {
     let k = setup(cx);
     k.on_get(
@@ -168,7 +168,7 @@ fn overview_with_no_synced_data_offers_sync_now(cx: &mut TestAppContext) {
     .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn overview_error_shows_retry_then_keeps_last_good_data(cx: &mut TestAppContext) {
     let k = setup(cx);
     stub_overview(&k);
@@ -202,7 +202,7 @@ fn overview_error_shows_retry_then_keeps_last_good_data(cx: &mut TestAppContext)
     });
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn overview_live_count_follows_the_stream(cx: &mut TestAppContext) {
     let k = setup(cx);
     stub_overview(&k);
@@ -219,7 +219,7 @@ fn overview_live_count_follows_the_stream(cx: &mut TestAppContext) {
     assert_eq!(gets(&k, "/api/analytics"), before + 2);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn kind_filter_narrows_every_rollup(cx: &mut TestAppContext) {
     let k = setup(cx);
     stub_overview(&k);
@@ -243,7 +243,7 @@ fn kind_filter_narrows_every_rollup(cx: &mut TestAppContext) {
 
 // ───────────────────────── Routes ─────────────────────────
 
-#[gpui_kit::test]
+#[gpui::test]
 fn clicking_a_tab_records_its_route(cx: &mut TestAppContext) {
     let k = setup(cx);
     stub_overview(&k);
@@ -280,7 +280,7 @@ fn clicking_a_tab_records_its_route(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn clicking_a_session_records_its_route(cx: &mut TestAppContext) {
     let k = setup(cx);
     stub_sessions(&k);
@@ -318,7 +318,7 @@ fn clicking_a_session_records_its_route(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_route_selects_the_tab_and_session(cx: &mut TestAppContext) {
     let k = setup(cx);
     stub_sessions(&k);
@@ -334,7 +334,7 @@ fn a_route_selects_the_tab_and_session(cx: &mut TestAppContext) {
 
 // ───────────────────────── Sessions ─────────────────────────
 
-#[gpui_kit::test]
+#[gpui::test]
 fn sessions_list_loads(cx: &mut TestAppContext) {
     let k = setup(cx);
     stub_sessions(&k);
@@ -360,7 +360,7 @@ fn sessions_list_loads(cx: &mut TestAppContext) {
     assert_eq!(gets(&k, SESSIONS), 1);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn sessions_empty_and_error_states(cx: &mut TestAppContext) {
     let k = setup(cx);
     k.fail(Method::Get, SESSIONS, 500, "boom");
@@ -385,7 +385,7 @@ fn sessions_empty_and_error_states(cx: &mut TestAppContext) {
     render(cx, window);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn stream_events_feed_the_live_list(cx: &mut TestAppContext) {
     let k = setup(cx);
     stub_sessions(&k);
@@ -412,7 +412,7 @@ fn stream_events_feed_the_live_list(cx: &mut TestAppContext) {
     assert_eq!(gets(&k, SESSIONS), 1);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn replay_gap_refetches_the_list(cx: &mut TestAppContext) {
     let k = setup(cx);
     stub_sessions(&k);
@@ -423,7 +423,7 @@ fn replay_gap_refetches_the_list(cx: &mut TestAppContext) {
     assert_eq!(gets(&k, SESSIONS), 2);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_kind_filter_refetches_on_started_sessions(cx: &mut TestAppContext) {
     let k = setup(cx);
     stub_sessions(&k);
@@ -441,7 +441,7 @@ fn a_kind_filter_refetches_on_started_sessions(cx: &mut TestAppContext) {
     cx.read(|cx| assert_eq!(tab.read(cx).sessions.len(), 3));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn session_detail_loads_the_span_tree_and_prompts(cx: &mut TestAppContext) {
     let k = setup(cx);
     stub_sessions(&k);
@@ -487,7 +487,7 @@ fn session_detail_loads_the_span_tree_and_prompts(cx: &mut TestAppContext) {
     cx.read(|cx| assert!(tab.read(cx).detail.as_ref().unwrap().stream.is_none()));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn session_detail_error_and_empty_prompts(cx: &mut TestAppContext) {
     let k = setup(cx);
     k.on_get(SESSIONS, fixture!("sessions"));
@@ -521,7 +521,7 @@ fn session_detail_error_and_empty_prompts(cx: &mut TestAppContext) {
     render(cx, window);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_session_outside_the_list_is_fetched_by_id(cx: &mut TestAppContext) {
     let k = setup(cx);
     k.on_get(SESSIONS, json!([]));
@@ -549,7 +549,7 @@ fn stub_usage(k: &FakeKernel) {
     k.on_get("/api/net/logs?since=24h&limit=20", fixture!("net_logs"));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn usage_loads_rollups_and_an_empty_network_panel(cx: &mut TestAppContext) {
     let k = setup(cx);
     stub_usage(&k);
@@ -565,7 +565,7 @@ fn usage_loads_rollups_and_an_empty_network_panel(cx: &mut TestAppContext) {
     render(cx, window);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn usage_network_window_and_traffic(cx: &mut TestAppContext) {
     let k = setup(cx);
     stub_usage(&k);
@@ -611,7 +611,7 @@ fn usage_network_window_and_traffic(cx: &mut TestAppContext) {
     assert_eq!(gets(&k, "/api/net/stats?since=1h"), 1);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn usage_error_states(cx: &mut TestAppContext) {
     let k = setup(cx);
     stub_usage(&k);
@@ -630,7 +630,7 @@ fn usage_error_states(cx: &mut TestAppContext) {
 
 // ───────────────────────── Evals ─────────────────────────
 
-#[gpui_kit::test]
+#[gpui::test]
 fn evals_rules_and_score_lookup(cx: &mut TestAppContext) {
     let k = setup(cx);
     k.on_get(
@@ -664,7 +664,7 @@ fn evals_rules_and_score_lookup(cx: &mut TestAppContext) {
     render(cx, window);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn evals_empty_and_error_rules(cx: &mut TestAppContext) {
     let k = setup(cx);
     k.fail(Method::Get, "/api/analytics/alerts", 500, "no store");
@@ -687,7 +687,7 @@ fn evals_empty_and_error_rules(cx: &mut TestAppContext) {
 
 const CONTRIB: &str = "/api/contributions?repo=OpenHackersClub%2Fgctrl&limit=30&since=30d";
 
-#[gpui_kit::test]
+#[gpui::test]
 fn contributions_load_and_change_window(cx: &mut TestAppContext) {
     let k = setup(cx);
     k.on_get(CONTRIB, fixture!("contributions"));
@@ -709,7 +709,7 @@ fn contributions_load_and_change_window(cx: &mut TestAppContext) {
     render(cx, window);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn contributions_error_keeps_rows(cx: &mut TestAppContext) {
     let k = setup(cx);
     k.fail(Method::Get, CONTRIB, 502, "gh: not logged in");
@@ -734,7 +734,7 @@ fn contributions_error_keeps_rows(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_contribution_session_opens_the_sessions_tab(cx: &mut TestAppContext) {
     let k = setup(cx);
     k.on_get(CONTRIB, fixture!("contributions"));

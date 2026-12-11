@@ -15,16 +15,16 @@ use crate::kernel::{self, KernelError};
 use crate::shell::{AnalyticsTab, Nav, Route};
 use crate::ui::{self, hue};
 use chrono::Utc;
-use gpui_kit::TestSupportExt as _;
-use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{Sizable as _, VirtualListScrollHandle, v_virtual_list};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
     AnyElement, AnyWindowHandle, App, Context, Div, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, Render, Role, SharedString, Size,
     StatefulInteractiveElement as _, Styled as _, Task, UniformListScrollHandle, Window, div, px,
     size, uniform_list,
 };
+use gpui_kit::TestSupportExt as _;
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::{Sizable as _, VirtualListScrollHandle, v_virtual_list};
 use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
@@ -128,7 +128,7 @@ pub fn prompt_height(content: &str, expanded: bool) -> f32 {
     PROMPT_CHROME + prompt_lines(content, expanded) as f32 * PROMPT_LINE_H
 }
 
-fn role_color(role: &str) -> gpui_kit::Hsla {
+fn role_color(role: &str) -> gpui::Hsla {
     match role {
         "user" => hue::sky(),
         "assistant" => hue::emerald(),
@@ -1030,8 +1030,8 @@ impl SessionsTab {
     }
 }
 
-fn relative_half() -> gpui_kit::DefiniteLength {
-    gpui_kit::relative(0.5)
+fn relative_half() -> gpui::DefiniteLength {
+    gpui::relative(0.5)
 }
 
 const LIST_COLS: [widgets::Col; 7] = [

@@ -8,16 +8,16 @@ use crate::kernel::{self, KernelError};
 use crate::platform::external_url;
 use crate::shell::toast;
 use crate::ui::{hue, pill};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Textarea, TextareaState};
-use gpui_kit::component::text::TextView;
-use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
     Styled as _, Task, Window, div, px,
 };
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::text::TextView;
+use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use std::rc::Rc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -516,7 +516,7 @@ fn section(label: &'static str, body: impl IntoElement) -> Div {
     v_flex().gap_1p5().child(heading(label)).child(body)
 }
 
-fn chip(text: String, color: gpui_kit::Hsla) -> Div {
+fn chip(text: String, color: gpui::Hsla) -> Div {
     div()
         .px_1p5()
         .py(px(1.))
@@ -528,8 +528,8 @@ fn chip(text: String, color: gpui_kit::Hsla) -> Div {
         .child(text)
 }
 
-fn cyan() -> gpui_kit::Hsla {
-    gpui_kit::rgb(0x22d3ee).into()
+fn cyan() -> gpui::Hsla {
+    gpui::rgb(0x22d3ee).into()
 }
 
 fn muted_center(text: &'static str) -> Div {

@@ -9,14 +9,14 @@ use crate::kernel::api::analytics::{
 use crate::kernel::{self, KernelError};
 use crate::platform::external_url;
 use crate::ui::{self, hue};
-use gpui_kit::component::button::Button;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Disableable as _, Sizable as _};
-use gpui_kit::{
+use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Div, Entity, EventEmitter, Global,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px,
 };
+use gpui_kit::component::button::Button;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{Disableable as _, Sizable as _};
 
 /// The repository the tab queries until the operator picks another.
 pub const DEFAULT_REPO: &str = "OpenHackersClub/gctrl";

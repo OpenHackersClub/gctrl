@@ -21,7 +21,7 @@ use crate::kernel::api::agents::{
 use crate::kernel::client::StreamBody;
 use crate::kernel::{self, Kernel, KernelClient, KernelError, KernelResult, Method, Request};
 use chrono::Utc;
-use gpui_kit::{App, Context, Global, Window};
+use gpui::{App, Context, Global, Window};
 use serde::Deserialize;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

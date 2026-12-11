@@ -6,14 +6,14 @@ use super::route::{Page, Route};
 use super::windows;
 use crate::ui::hue;
 use crate::views;
-use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Icon, Selectable as _};
-use gpui_kit::{
+use gpui::{
     AnyView, App, AppContext as _, Context, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window, div,
     px,
 };
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{Icon, Selectable as _};
 
 /// What a page uses to move its window to another route.
 #[derive(Clone)]
@@ -200,11 +200,7 @@ impl Render for Workspace {
 }
 
 /// Open a window showing `route`.
-pub fn new_window_view(
-    route: Route,
-    window: &mut Window,
-    cx: &mut App,
-) -> gpui_kit::Entity<Workspace> {
+pub fn new_window_view(route: Route, window: &mut Window, cx: &mut App) -> gpui::Entity<Workspace> {
     cx.new(|cx| Workspace::new(route, window, cx))
 }
 
@@ -213,11 +209,11 @@ mod tests {
     use super::*;
     use crate::kernel::fake::FakeKernel;
     use crate::testing;
-    use gpui_kit::TestAppContext;
+    use gpui::TestAppContext;
     use gpui_kit::test::TestWindowExt as _;
     use std::sync::Arc;
 
-    #[gpui_kit::test]
+    #[gpui::test]
     fn sidebar_buttons_switch_the_route(cx: &mut TestAppContext) {
         testing::init(cx, Arc::new(FakeKernel::new()));
         let (window, ws) =

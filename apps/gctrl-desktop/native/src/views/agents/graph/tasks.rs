@@ -12,15 +12,15 @@ use crate::ui::{self, hue, time};
 use crate::views::agents::AgentsView;
 use crate::views::agents::lanes::card_headline;
 use chrono::Utc;
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    AnyElement, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
-};
 
 const LIST_WIDTH: f32 = 340.;
 
@@ -164,7 +164,7 @@ impl AgentsView {
             .border_color(if active {
                 hue::emerald()
             } else {
-                gpui_kit::transparent_black()
+                gpui::transparent_black()
             })
             .when(active, |d| d.bg(hue::emerald().opacity(0.1)))
             .hover(|d| d.bg(hue::zinc(900)))

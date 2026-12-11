@@ -22,16 +22,16 @@ use crate::kernel::client::KernelError;
 use crate::kernel::{self, KernelResult};
 use crate::ui::{hue, time};
 use chrono::Utc;
-use gpui_kit::base::TestSupportExt as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
     AnyElement, Context, Image, ImageFormat, InteractiveElement as _, IntoElement, ObjectFit,
     ParentElement as _, RenderImage, ScrollHandle, SharedString, StatefulInteractiveElement as _,
     Styled as _, StyledImage as _, SvgRenderer, Task, Window, div, img, px,
 };
+use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 

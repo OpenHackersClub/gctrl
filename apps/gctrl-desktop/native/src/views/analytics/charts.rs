@@ -6,12 +6,12 @@ use super::widgets::MONO;
 use crate::kernel::api::analytics::{SessionStatus, SessionSummary};
 use crate::ui::hue;
 use chrono::{DateTime, Local, TimeZone as _, Timelike as _};
-use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
     App, Div, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px, relative, rgba,
 };
+use gpui_kit::component::tooltip::Tooltip;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 

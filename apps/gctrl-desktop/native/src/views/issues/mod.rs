@@ -18,12 +18,12 @@ use crate::kernel::api::board::{self, AcceptanceRollup, Issue, IssueStatus};
 use crate::shell::{BoardView, Nav, toast};
 use crate::ui::hue;
 use card::{CardPreview, DraggedIssue};
-use gpui_kit::component::{h_flex, v_flex};
-use gpui_kit::{
+use gpui::{
     AnyElement, AppContext as _, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    Window, div, px,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
+use gpui_kit::TestSupportExt as _;
+use gpui_kit::component::{h_flex, v_flex};
 use page::{BoardPage, BoardState};
 use std::collections::HashMap;
 use style::{VISIBLE_STATUSES, status_color};

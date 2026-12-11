@@ -2,18 +2,18 @@
 //! (section labels, pills, empty, loading and error states). Colours follow
 //! the board SPA's zinc and emerald palette.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, ThemeRegistry};
-use gpui_kit::{
+use gpui::{
     App, ClickEvent, Div, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled,
     Window, div, px, rgba,
 };
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, ThemeRegistry};
 
 pub mod time;
 
 /// Fixed hues for status colours, independent of the theme.
 pub mod hue {
-    use gpui_kit::{Hsla, rgb};
+    use gpui::{Hsla, rgb};
 
     pub fn zinc(shade: u16) -> Hsla {
         rgb(match shade {
@@ -199,8 +199,8 @@ pub fn muted(cx: &App) -> Hsla {
 mod tests {
     use super::*;
 
-    #[gpui_kit::test]
-    fn the_theme_is_dark_with_named_fonts(cx: &mut gpui_kit::TestAppContext) {
+    #[gpui::test]
+    fn the_theme_is_dark_with_named_fonts(cx: &mut gpui::TestAppContext) {
         crate::testing::init(
             cx,
             std::sync::Arc::new(crate::kernel::fake::FakeKernel::new()),

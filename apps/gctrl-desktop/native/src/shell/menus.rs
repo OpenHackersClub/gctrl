@@ -2,10 +2,10 @@
 //! (`⌘N`) opens a window at the current route; `⌘1`–`⌘6` switch pages.
 
 use super::{route::Route, windows};
+use gpui::{App, KeyBinding, Menu, MenuItem, OsAction};
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
-use gpui_kit::{App, KeyBinding, Menu, MenuItem, OsAction};
 
-gpui_kit::actions!(
+gpui::actions!(
     gctrl,
     [
         Quit,

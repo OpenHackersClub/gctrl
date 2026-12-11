@@ -24,12 +24,12 @@ use crate::kernel;
 use crate::kernel::api::agents::{self, GraphResponse, TasksResponse};
 use captures::CaptureState;
 pub use captures::THUMB_MAX_H;
-use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{
+use gpui::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderImage, StatefulInteractiveElement as _, Styled as _, Subscription,
     Task, Window, div, px,
 };
+use gpui_kit::component::input::{InputEvent, InputState};
 use layout::Layout;
 pub use model::Range;
 use std::sync::Arc;

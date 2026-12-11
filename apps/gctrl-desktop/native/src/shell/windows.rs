@@ -5,7 +5,7 @@
 
 use super::route::Route;
 use super::workspace::{Workspace, new_window_view};
-use gpui_kit::{
+use gpui::{
     ActivationPolicy, AnyWindowHandle, App, AsyncApp, Bounds, Entity, Global, Task,
     TitlebarOptions, WindowBounds, WindowId, WindowOptions, point, px, size,
 };

@@ -4,9 +4,9 @@ use super::*;
 use crate::kernel::Method;
 use crate::kernel::fake::FakeKernel;
 use crate::testing;
+use gpui::{Entity, TestAppContext, WindowHandle};
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, TestAppContext, WindowHandle};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -92,9 +92,9 @@ fn calls(fake: &FakeKernel) -> Vec<(Method, String)> {
         .collect()
 }
 
-use gpui_kit::SharedString;
+use gpui::SharedString;
 
-#[gpui_kit::test]
+#[gpui::test]
 fn shows_kernel_starting_until_projects_load(cx: &mut TestAppContext) {
     testing::init(cx, kernel(vec![]));
     let (window, board) = testing::open_view(cx, |window, cx| {
@@ -111,7 +111,7 @@ fn shows_kernel_starting_until_projects_load(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn shows_no_project_without_a_route_key(cx: &mut TestAppContext) {
     let fake = kernel(vec![issue("ALP-1", "todo")]);
     let (window, board) = open(cx, fake.clone(), None);
@@ -120,13 +120,13 @@ fn shows_no_project_without_a_route_key(cx: &mut TestAppContext) {
     assert!(fake.sent_to(Method::Get, ISSUES).is_empty());
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn an_unknown_route_key_selects_nothing(cx: &mut TestAppContext) {
     let (window, _) = open(cx, kernel(vec![]), Some("NOPE"));
     assert!(has(cx, window, "board-no-project"));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_projects_error_shows_retry_and_retry_reloads(cx: &mut TestAppContext) {
     let fake = Arc::new(FakeKernel::new());
     fake.fail(Method::Get, PROJECTS, 500, "500: database locked");
@@ -148,7 +148,7 @@ fn a_projects_error_shows_retry_and_retry_reloads(cx: &mut TestAppContext) {
     assert!(has(cx, window, "card-ALP-1"));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn an_issues_error_with_no_data_shows_retry(cx: &mut TestAppContext) {
     let fake = Arc::new(FakeKernel::new());
     fake.on_get(PROJECTS, json!([project()]));
@@ -157,7 +157,7 @@ fn an_issues_error_with_no_data_shows_retry(cx: &mut TestAppContext) {
     assert!(has(cx, window, "load-error"));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn loads_cards_into_their_columns(cx: &mut TestAppContext) {
     let fake = kernel(vec![
         issue("ALP-1", "backlog"),
@@ -191,7 +191,7 @@ fn loads_cards_into_their_columns(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn dragging_a_card_moves_it(cx: &mut TestAppContext) {
     let fake = kernel(vec![issue("ALP-1", "backlog")]);
     fake.on_post("/api/board/issues/ALP-1/move", moved("ALP-1", "todo"));
@@ -210,7 +210,7 @@ fn dragging_a_card_moves_it(cx: &mut TestAppContext) {
     assert!(fake.sent_to(Method::Post, board::TEAM_RECOMMEND).is_empty());
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_failed_move_returns_the_card_to_its_column(cx: &mut TestAppContext) {
     let fake = kernel(vec![issue("ALP-1", "backlog")]);
     fake.fail(
@@ -235,7 +235,7 @@ fn a_failed_move_returns_the_card_to_its_column(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn dropping_on_the_same_column_sends_nothing(cx: &mut TestAppContext) {
     let fake = kernel(vec![issue("ALP-1", "todo")]);
     let (window, _) = open(cx, fake.clone(), Some("ALP"));
@@ -251,7 +251,7 @@ fn dropping_on_the_same_column_sends_nothing(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_move_into_in_progress_runs_the_dispatch_sequence(cx: &mut TestAppContext) {
     let fake = kernel(vec![issue("ALP-1", "todo")]);
     fake.on_post(
@@ -342,7 +342,7 @@ fn a_move_into_in_progress_runs_the_dispatch_sequence(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_move_out_of_in_progress_does_not_dispatch(cx: &mut TestAppContext) {
     let fake = kernel(vec![issue("ALP-1", "in_progress")]);
     fake.on_post("/api/board/issues/ALP-1/move", moved("ALP-1", "in_review"));
@@ -361,7 +361,7 @@ fn a_move_out_of_in_progress_does_not_dispatch(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn creating_an_issue_posts_the_draft_and_adds_the_card(cx: &mut TestAppContext) {
     let fake = kernel(vec![]);
     let mut created = issue("ALP-4", "backlog");
@@ -419,7 +419,7 @@ fn creating_an_issue_posts_the_draft_and_adds_the_card(cx: &mut TestAppContext) 
     assert!(has(cx, window, "card-ALP-4"));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_failed_create_keeps_the_dialog_open(cx: &mut TestAppContext) {
     let fake = kernel(vec![]);
     fake.fail(Method::Post, "/api/board/issues", 400, "project not found");
@@ -444,7 +444,7 @@ fn a_failed_create_keeps_the_dialog_open(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn cancel_closes_the_create_dialog(cx: &mut TestAppContext) {
     let fake = kernel(vec![]);
     let (window, board) = open(cx, fake.clone(), Some("ALP"));
@@ -460,7 +460,7 @@ fn cancel_closes_the_create_dialog(cx: &mut TestAppContext) {
     assert!(fake.sent_to(Method::Post, "/api/board/issues").is_empty());
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn clicking_a_card_opens_the_detail_and_comments_post(cx: &mut TestAppContext) {
     let fake = kernel(vec![issue("ALP-1", "todo")]);
     let comment = json!({
@@ -512,7 +512,7 @@ fn clicking_a_card_opens_the_detail_and_comments_post(cx: &mut TestAppContext) {
     frame(cx, window);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn selecting_a_project_loads_its_issues(cx: &mut TestAppContext) {
     let fake = kernel(vec![issue("ALP-1", "todo")]);
     let (window, board) = open(cx, fake.clone(), None);
@@ -527,7 +527,7 @@ fn selecting_a_project_loads_its_issues(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(board.read(cx).board.route_key.as_deref(), Some("ALP")));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn creating_a_project_selects_it(cx: &mut TestAppContext) {
     let fake = Arc::new(FakeKernel::new());
     fake.on_get(PROJECTS, json!([]));

@@ -11,9 +11,9 @@ use crate::kernel::api::agents::{
 };
 use crate::kernel::fake::FakeKernel;
 use crate::testing;
+use gpui::{TestAppContext, WindowHandle};
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{TestAppContext, WindowHandle};
 use search::SessionSearch;
 use std::sync::Arc;
 
@@ -150,7 +150,7 @@ fn toast(cx: &mut TestAppContext, view: &Entity<AgentsView>) -> Option<(ToastKin
 
 // ── States ──
 
-#[gpui_kit::test]
+#[gpui::test]
 fn shows_kernel_starting_until_the_first_answer(cx: &mut TestAppContext) {
     let fake = Arc::new(FakeKernel::new());
     fake.on_get(
@@ -166,7 +166,7 @@ fn shows_kernel_starting_until_the_first_answer(cx: &mut TestAppContext) {
     draw(cx, window);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_first_load_error_shows_the_error_and_retry_recovers(cx: &mut TestAppContext) {
     let fake = Arc::new(FakeKernel::new());
     fake.fail(Method::Get, &list_default(), 500, "500: boom");
@@ -188,7 +188,7 @@ fn a_first_load_error_shows_the_error_and_retry_recovers(cx: &mut TestAppContext
     assert_eq!(read(cx, &view, |v| v.status()), BoardStatus::Lanes(1));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn an_empty_index_says_no_runs_match(cx: &mut TestAppContext) {
     let (_, window, view) = loaded(cx, vec![]);
     assert_eq!(
@@ -198,7 +198,7 @@ fn an_empty_index_says_no_runs_match(cx: &mut TestAppContext) {
     draw(cx, window);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn loads_lanes_with_needs_you_from_pending_inbox_requests(cx: &mut TestAppContext) {
     let fake = Arc::new(FakeKernel::new());
     let a = run("claude:aaa", "web", |r| {
@@ -235,7 +235,7 @@ fn loads_lanes_with_needs_you_from_pending_inbox_requests(cx: &mut TestAppContex
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_missing_inbox_only_empties_needs_you(cx: &mut TestAppContext) {
     let fake = Arc::new(FakeKernel::new());
     fake.on_get(
@@ -248,7 +248,7 @@ fn a_missing_inbox_only_empties_needs_you(cx: &mut TestAppContext) {
     assert_eq!(read(cx, &view, |v| v.error.clone()), None);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn polls_every_5_s_and_keeps_the_last_data_when_a_poll_fails(cx: &mut TestAppContext) {
     let (fake, window, view) = loaded(cx, vec![run("codex:a", "api", |_| {})]);
     assert_eq!(fake.sent_to(Method::Get, &list_default()).len(), 1);
@@ -265,7 +265,7 @@ fn polls_every_5_s_and_keeps_the_last_data_when_a_poll_fails(cx: &mut TestAppCon
     draw(cx, window);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn the_toggles_reload_with_their_query_parameters(cx: &mut TestAppContext) {
     let (fake, window, view) = loaded(cx, vec![]);
     let headless = list_path(true, false);
@@ -283,7 +283,7 @@ fn the_toggles_reload_with_their_query_parameters(cx: &mut TestAppContext) {
 
 // ── Open ──
 
-#[gpui_kit::test]
+#[gpui::test]
 fn open_toasts_the_result_and_reloads(cx: &mut TestAppContext) {
     let (fake, window, view) = loaded(cx, vec![run("codex:a", "api", live_idle)]);
     fake.on_post(
@@ -305,7 +305,7 @@ fn open_toasts_the_result_and_reloads(cx: &mut TestAppContext) {
     assert_eq!(fake.sent_to(Method::Get, &list_default()).len(), 2);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn open_explains_a_removed_worktree(cx: &mut TestAppContext) {
     let (fake, window, view) = loaded(cx, vec![run("codex:a", "api", |_| {})]);
     fake.fail(Method::Post, &open_path("codex:a"), 409, "cwd_missing");
@@ -322,7 +322,7 @@ fn open_explains_a_removed_worktree(cx: &mut TestAppContext) {
 
 // ── Session-map pane and approve ──
 
-#[gpui_kit::test]
+#[gpui::test]
 fn approve_sends_the_displayed_row_and_marks_it_sent(cx: &mut TestAppContext) {
     let a = run("codex:a", "api", live_idle);
     let (fake, window, view) = loaded(cx, vec![a.clone()]);
@@ -362,7 +362,7 @@ fn approve_sends_the_displayed_row_and_marks_it_sent(cx: &mut TestAppContext) {
     draw(cx, window);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn approve_waits_for_a_mid_turn_run(cx: &mut TestAppContext) {
     let a = run("codex:a", "api", |r| {
         live_idle(r);
@@ -381,7 +381,7 @@ fn approve_waits_for_a_mid_turn_run(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn clears_the_previous_runs_map_while_the_next_detail_request_fails(cx: &mut TestAppContext) {
     let a = run("codex:a", "api", live_idle);
     let b = run("codex:b", "api", live_idle);
@@ -404,7 +404,7 @@ fn clears_the_previous_runs_map_while_the_next_detail_request_fails(cx: &mut Tes
     draw(cx, window);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn keeps_sent_approvals_separate_when_two_runs_have_identical_rows(cx: &mut TestAppContext) {
     let a = run("codex:a", "api", live_idle);
     let b = run("codex:b", "api", live_idle);
@@ -434,7 +434,7 @@ fn keeps_sent_approvals_separate_when_two_runs_have_identical_rows(cx: &mut Test
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn does_not_carry_an_in_flight_approval_into_another_run(cx: &mut TestAppContext) {
     let a = run("codex:a", "api", live_idle);
     let b = run("codex:b", "api", live_idle);
@@ -461,7 +461,7 @@ fn does_not_carry_an_in_flight_approval_into_another_run(cx: &mut TestAppContext
     assert_eq!((id.as_str(), sent), ("codex:b", 0));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn clicking_the_shown_run_again_closes_the_pane(cx: &mut TestAppContext) {
     let a = run("codex:a", "api", live_idle);
     let (fake, window, view) = loaded(cx, vec![a.clone()]);
@@ -531,7 +531,7 @@ fn has_dialog(cx: &mut TestAppContext, window: Window_) -> bool {
         .unwrap()
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn gather_switches_to_the_chosen_space_then_gathers_the_selection(cx: &mut TestAppContext) {
     let (fake, window, view) = gather_setup(cx);
     let d = dialog(cx, &view);
@@ -577,7 +577,7 @@ fn gather_switches_to_the_chosen_space_then_gathers_the_selection(cx: &mut TestA
     assert!(!has_dialog(cx, window));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn gather_on_the_current_space_does_not_switch(cx: &mut TestAppContext) {
     let (fake, window, view) = gather_setup(cx);
     let d = dialog(cx, &view);
@@ -597,7 +597,7 @@ fn gather_on_the_current_space_does_not_switch(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_failed_space_switch_aborts_the_gather(cx: &mut TestAppContext) {
     let (fake, window, view) = gather_setup(cx);
     fake.fail(Method::Post, &switch_space_path(2), 403, "denied");
@@ -620,7 +620,7 @@ fn a_failed_space_switch_aborts_the_gather(cx: &mut TestAppContext) {
     assert!(has_dialog(cx, window), "the dialog stays open to retry");
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn spaces_unavailable_leaves_this_space(cx: &mut TestAppContext) {
     let (fake, window, view) = loaded(cx, vec![run("codex:a", "api", |_| {})]);
     fake.fail(Method::Get, agents::SPACES_PATH, 501, "not supported");
@@ -638,7 +638,7 @@ fn spaces_unavailable_leaves_this_space(cx: &mut TestAppContext) {
 
 // ── Project filter ──
 
-#[gpui_kit::test]
+#[gpui::test]
 fn hidden_projects_drop_their_lanes_and_counts(cx: &mut TestAppContext) {
     let (_, window, view) = loaded(
         cx,
@@ -670,7 +670,7 @@ fn hidden_projects_drop_their_lanes_and_counts(cx: &mut TestAppContext) {
 
 // ── Large lanes ──
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_lane_over_200_runs_renders_virtualized(cx: &mut TestAppContext) {
     let runs: Vec<AgentRun> = (0..=VIRTUAL_LANE_RUNS)
         .map(|i| {
@@ -696,12 +696,12 @@ fn a_lane_over_200_runs_renders_virtualized(cx: &mut TestAppContext) {
 
 /// Click the element registered as `id` in the last frame.
 fn click(cx: &mut TestAppContext, window: Window_, id: &str) {
-    let id = gpui_kit::ElementId::Name(SharedString::from(id.to_string()));
+    let id = gpui::ElementId::Name(SharedString::from(id.to_string()));
     cx.update_window(window.into(), |_, window, cx| window.click(id, cx))
         .unwrap();
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn clicking_a_card_opens_the_pane_and_escape_closes_it(cx: &mut TestAppContext) {
     let a = run("codex:a", "api", live_idle);
     let (fake, window, view) = loaded(cx, vec![a.clone()]);
@@ -719,7 +719,7 @@ fn clicking_a_card_opens_the_pane_and_escape_closes_it(cx: &mut TestAppContext) 
     assert_eq!(read(cx, &view, |v| v.inspected.clone()), None);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn the_card_iterm_button_opens_the_terminal_without_the_pane(cx: &mut TestAppContext) {
     let (fake, window, view) = loaded(cx, vec![run("codex:a", "api", |_| {})]);
     fake.on_post(
@@ -738,7 +738,7 @@ fn the_card_iterm_button_opens_the_terminal_without_the_pane(cx: &mut TestAppCon
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn the_pane_approve_button_types_the_answer(cx: &mut TestAppContext) {
     let a = run("codex:a", "api", live_idle);
     let (fake, window, view) = loaded(cx, vec![a.clone()]);
@@ -759,7 +759,7 @@ fn the_pane_approve_button_types_the_answer(cx: &mut TestAppContext) {
     draw(cx, window);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn copy_map_puts_the_brief_on_the_clipboard(cx: &mut TestAppContext) {
     let a = run("codex:a", "api", live_idle);
     let (fake, window, _view) = loaded(cx, vec![a.clone()]);
@@ -781,7 +781,7 @@ fn copy_map_puts_the_brief_on_the_clipboard(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn the_pr_chip_opens_the_pr_in_the_browser(cx: &mut TestAppContext) {
     let a = run("codex:a", "api", |r| {
         r.pr = Some(agents::PrLink {
@@ -804,7 +804,7 @@ fn the_pr_chip_opens_the_pr_in_the_browser(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_pr_chip_with_a_non_web_url_opens_nothing(cx: &mut TestAppContext) {
     let a = run("codex:a", "api", |r| {
         r.pr = Some(agents::PrLink {
@@ -819,7 +819,7 @@ fn a_pr_chip_with_a_non_web_url_opens_nothing(cx: &mut TestAppContext) {
     assert_eq!(cx.opened_url(), None);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn select_mode_clicks_toggle_cards_and_feed_the_gather_dialog(cx: &mut TestAppContext) {
     let (fake, window, view) = loaded(
         cx,
@@ -855,7 +855,7 @@ fn select_mode_clicks_toggle_cards_and_feed_the_gather_dialog(cx: &mut TestAppCo
     assert!(read(cx, &view, |v| !v.selecting));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn the_headless_toggle_reloads_from_a_click(cx: &mut TestAppContext) {
     let (fake, window, view) = loaded(cx, vec![]);
     fake.on_get(&list_path(true, false), response(vec![]));
@@ -865,7 +865,7 @@ fn the_headless_toggle_reloads_from_a_click(cx: &mut TestAppContext) {
     assert_eq!(fake.sent_to(Method::Get, &list_path(true, false)).len(), 1);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_lane_header_click_collapses_a_live_lane(cx: &mut TestAppContext) {
     let (_, window, view) = loaded(cx, vec![run("codex:a", "api", live_idle)]);
     let expanded = |cx: &mut TestAppContext| read(cx, &view, |v| v.lane_expanded(&v.lanes[0]));
@@ -874,7 +874,7 @@ fn a_lane_header_click_collapses_a_live_lane(cx: &mut TestAppContext) {
     assert!(!expanded(cx));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn the_projects_popover_hides_and_shows_lanes(cx: &mut TestAppContext) {
     let (_, window, view) = loaded(
         cx,
@@ -916,7 +916,7 @@ use crate::kernel::api::agents::{GRAPH_PATH, tasks_path};
 
 /// The element registered as `id` in the last frame, if any.
 fn element(cx: &mut TestAppContext, window: Window_, id: &str) -> bool {
-    let id = gpui_kit::ElementId::Name(SharedString::from(id.to_string()));
+    let id = gpui::ElementId::Name(SharedString::from(id.to_string()));
     cx.update_window(window.into(), |_, window, _| window.try_find(id).is_some())
         .unwrap()
 }
@@ -988,7 +988,7 @@ fn network_open(cx: &mut TestAppContext) -> (Arc<FakeKernel>, Window_, Entity<Ag
     (fake, window, view)
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn the_page_toggle_switches_views_and_persists_with_the_hidden_projects(cx: &mut TestAppContext) {
     let (fake, window, view) = loaded(cx, vec![run("codex:a", "api", live_idle)]);
     fake.on_get(GRAPH_PATH, graph_response(true));
@@ -1016,7 +1016,7 @@ fn the_page_toggle_switches_views_and_persists_with_the_hidden_projects(cx: &mut
     draw(cx, window);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn an_unknown_stored_page_leaves_the_hidden_projects_intact(cx: &mut TestAppContext) {
     let _ = cx;
     let dir = tempfile::tempdir().unwrap();
@@ -1029,7 +1029,7 @@ fn an_unknown_stored_page_leaves_the_hidden_projects_intact(cx: &mut TestAppCont
     assert_eq!(load_prefs(Some(&path)).view, None);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn the_network_loads_and_draws_a_node_per_run_and_an_edge_per_link(cx: &mut TestAppContext) {
     let (fake, window, view) = network_open(cx);
     assert_eq!(fake.sent_to(Method::Get, GRAPH_PATH).len(), 1);
@@ -1046,7 +1046,7 @@ fn the_network_loads_and_draws_a_node_per_run_and_an_edge_per_link(cx: &mut Test
     assert!(read(cx, &view, |v| v.graphs.network_loaded()));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn an_incomplete_scan_says_so(cx: &mut TestAppContext) {
     let (fake, window, _) = loaded(cx, vec![run("claude:a", "api", live_idle)]);
     fake.on_get(GRAPH_PATH, graph_response(false));
@@ -1056,7 +1056,7 @@ fn an_incomplete_scan_says_so(cx: &mut TestAppContext) {
     assert!(element(cx, window, "network-scanning"));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn an_empty_network_says_so_and_a_failed_load_offers_retry(cx: &mut TestAppContext) {
     let (fake, window, view) = loaded(cx, vec![run("claude:a", "api", live_idle)]);
     fake.fail(Method::Get, GRAPH_PATH, 500, "500: scan failed");
@@ -1085,7 +1085,7 @@ fn an_empty_network_says_so_and_a_failed_load_offers_retry(cx: &mut TestAppConte
     assert!(!element(cx, window, "retry"));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_node_click_opens_the_pane_without_toggling_it_closed(cx: &mut TestAppContext) {
     let (fake, window, view) = network_open(cx);
     click(cx, window, "net-node-claude:a");
@@ -1108,14 +1108,14 @@ fn a_node_click_opens_the_pane_without_toggling_it_closed(cx: &mut TestAppContex
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_double_click_opens_the_run_in_iterm(cx: &mut TestAppContext) {
     let (fake, window, view) = network_open(cx);
     fake.on_post(
         &open_path("claude:a"),
         serde_json::json!({"action": "focused", "detail": "iTerm2"}),
     );
-    let id = gpui_kit::ElementId::Name(SharedString::from("net-node-claude:a"));
+    let id = gpui::ElementId::Name(SharedString::from("net-node-claude:a"));
     cx.update_window(window.into(), |_, window, cx| window.double_click(id, cx))
         .unwrap();
     cx.run_until_parked();
@@ -1126,7 +1126,7 @@ fn a_double_click_opens_the_run_in_iterm(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn the_network_range_and_hidden_projects_filter_nodes(cx: &mut TestAppContext) {
     let (_, window, view) = network_open(cx);
     with_view(cx, window, &view, |v, _, cx| {
@@ -1144,7 +1144,7 @@ fn the_network_range_and_hidden_projects_filter_nodes(cx: &mut TestAppContext) {
     assert!(element(cx, window, "net-node-claude:b"));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn each_graph_polls_every_5_s_only_while_shown(cx: &mut TestAppContext) {
     let (fake, window, _) = loaded(cx, vec![run("claude:a", "api", live_idle)]);
     fake.on_get(GRAPH_PATH, graph_response(true));
@@ -1205,7 +1205,7 @@ fn selected(cx: &mut TestAppContext, view: &Entity<AgentsView>) -> Option<String
     read(cx, view, |v| v.graphs.selected.clone())
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn the_tasks_list_selects_the_live_run_and_arrows_move_the_selection(cx: &mut TestAppContext) {
     let (fake, window, view) = tasks_open(cx);
     // Live first, then newest: a, c, b.
@@ -1234,7 +1234,7 @@ fn the_tasks_list_selects_the_live_run_and_arrows_move_the_selection(cx: &mut Te
     draw(cx, window);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn the_tasks_filter_narrows_the_list_and_a_row_click_selects(cx: &mut TestAppContext) {
     let (fake, window, view) = tasks_open(cx);
     cx.update_window(window.into(), |_, window, cx| window.input("web", cx))
@@ -1248,7 +1248,7 @@ fn the_tasks_filter_narrows_the_list_and_a_row_click_selects(cx: &mut TestAppCon
     assert_eq!(fake.sent_to(Method::Get, &tasks_path("claude:b")).len(), 1);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn the_task_graph_draws_every_node_and_a_peer_click_selects_that_run(cx: &mut TestAppContext) {
     let (fake, window, view) = tasks_open(cx);
     for id in [
@@ -1267,7 +1267,7 @@ fn the_task_graph_draws_every_node_and_a_peer_click_selects_that_run(cx: &mut Te
     assert_eq!(fake.sent_to(Method::Get, &tasks_path("claude:b")).len(), 1);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_hand_off_node_that_names_a_run_selects_that_run(cx: &mut TestAppContext) {
     let (fake, window, view) = tasks_open(cx);
     click(cx, window, "task-node-handoff:1");
@@ -1276,7 +1276,7 @@ fn a_hand_off_node_that_names_a_run_selects_that_run(cx: &mut TestAppContext) {
     assert_eq!(fake.sent_to(Method::Get, &tasks_path("claude:c")).len(), 1);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_ref_click_opens_its_url(cx: &mut TestAppContext) {
     let (_, window, _) = tasks_open(cx);
     click(cx, window, "task-node-ref:pr");
@@ -1286,7 +1286,7 @@ fn a_ref_click_opens_its_url(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_task_graph_error_shows_the_error_and_retry_recovers(cx: &mut TestAppContext) {
     let (fake, window, view) = loaded(cx, vec![run("claude:a", "api", live_idle)]);
     fake.fail(
@@ -1311,7 +1311,7 @@ fn a_task_graph_error_shows_the_error_and_retry_recovers(cx: &mut TestAppContext
     assert!(element(cx, window, "task-node-goal"));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn the_pane_task_graph_button_switches_to_the_tasks_view_on_its_run(cx: &mut TestAppContext) {
     let a = run("claude:a", "api", live_idle);
     let (fake, window, view) = loaded(cx, vec![a.clone(), run("claude:b", "web", |_| {})]);
@@ -1332,7 +1332,7 @@ fn the_pane_task_graph_button_switches_to_the_tasks_view_on_its_run(cx: &mut Tes
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_failed_task_poll_keeps_the_graph_and_a_new_selection_clears_it(cx: &mut TestAppContext) {
     let (fake, window, view) = tasks_open(cx);
     assert!(read(cx, &view, |v| v.graphs.tasks_loaded()));
@@ -1444,7 +1444,7 @@ fn viewing(cx: &mut TestAppContext, view: &Entity<AgentsView>) -> Option<String>
     read(cx, view, |v| v.graphs.viewing().map(String::from))
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn the_strip_lists_each_capture_and_fetches_it_once(cx: &mut TestAppContext) {
     let (fake, window, view) = captures_open(cx);
     for id in ["p.1", "p.2", "p.3"] {
@@ -1475,7 +1475,7 @@ fn the_strip_lists_each_capture_and_fetches_it_once(cx: &mut TestAppContext) {
     }
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_run_without_captures_shows_no_strip(cx: &mut TestAppContext) {
     let (fake, window, _) = loaded(cx, vec![run("claude:a", "api", live_idle)]);
     fake.on_get(&tasks_path("claude:a"), task_graph("claude:a"));
@@ -1485,7 +1485,7 @@ fn a_run_without_captures_shows_no_strip(cx: &mut TestAppContext) {
     assert!(!element(cx, window, "captures-strip"));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_node_click_limits_the_strip_and_a_second_click_clears_it(cx: &mut TestAppContext) {
     let (_, window, view) = captures_open(cx);
     click(cx, window, "task-node-step:1");
@@ -1513,7 +1513,7 @@ fn a_node_click_limits_the_strip_and_a_second_click_clears_it(cx: &mut TestAppCo
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_node_that_selects_a_run_keeps_that_click(cx: &mut TestAppContext) {
     let (_, window, view) = captures_open(cx);
     click(cx, window, "task-node-peer:claude:b");
@@ -1524,7 +1524,7 @@ fn a_node_that_selects_a_run_keeps_that_click(cx: &mut TestAppContext) {
     assert_eq!(selected(cx, &view).as_deref(), Some("claude:b"));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn the_viewer_steps_with_arrows_and_escape_closes_it(cx: &mut TestAppContext) {
     let (_, window, view) = captures_open(cx);
     click(cx, window, "capture-p.2");
@@ -1551,7 +1551,7 @@ fn the_viewer_steps_with_arrows_and_escape_closes_it(cx: &mut TestAppContext) {
     assert!(!element(cx, window, "capture-viewer"));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn escape_closes_the_viewer_before_the_pane(cx: &mut TestAppContext) {
     let (fake, window, view) = captures_open(cx);
     fake.on_get(
@@ -1572,7 +1572,7 @@ fn escape_closes_the_viewer_before_the_pane(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn the_cache_clears_when_the_selection_changes(cx: &mut TestAppContext) {
     let (fake, window, view) = captures_open(cx);
     click(cx, window, "task-node-step:1");
@@ -1605,7 +1605,7 @@ fn the_cache_clears_when_the_selection_changes(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_failed_or_unsupported_capture_shows_a_placeholder_and_the_graph_keeps_polling(
     cx: &mut TestAppContext,
 ) {
@@ -1679,7 +1679,7 @@ fn many_captures(
     (fake, window, view)
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn thumbnails_are_downscaled_to_twice_the_displayed_height(cx: &mut TestAppContext) {
     let (_, _, view) = many_captures(cx, 2, 600, 1800);
     let bound = super::graph::THUMB_MAX_H as i32;
@@ -1689,7 +1689,7 @@ fn thumbnails_are_downscaled_to_twice_the_displayed_height(cx: &mut TestAppConte
     }
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_small_thumbnail_is_not_upscaled(cx: &mut TestAppContext) {
     let (_, _, view) = many_captures(cx, 1, 40, 30);
     assert_eq!(
@@ -1698,7 +1698,7 @@ fn a_small_thumbnail_is_not_upscaled(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn full_size_decodes_stay_within_the_viewer_and_its_neighbours(cx: &mut TestAppContext) {
     let (_, window, view) = many_captures(cx, 8, 64, 48);
     assert_eq!(
@@ -1741,7 +1741,7 @@ fn full_size_decodes_stay_within_the_viewer_and_its_neighbours(cx: &mut TestAppC
     assert_eq!(read(cx, &view, |v| v.graphs.queued_drops()), 0);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_run_change_releases_every_decoded_image(cx: &mut TestAppContext) {
     let (_, window, view) = many_captures(cx, 3, 64, 48);
     click(cx, window, "capture-q.2");
@@ -1804,7 +1804,7 @@ fn search_setup(cx: &mut TestAppContext) -> (Arc<FakeKernel>, Window_, Entity<Ag
     (fake, window, view)
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn typing_on_the_board_opens_the_search_and_enter_goes_to_the_session(cx: &mut TestAppContext) {
     let (fake, window, view) = search_setup(cx);
     fake.on_post(
@@ -1825,7 +1825,7 @@ fn typing_on_the_board_opens_the_search_and_enter_goes_to_the_session(cx: &mut T
     assert!(!has_dialog(cx, window));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn cmd_k_searches_stale_runs_and_shift_enter_shows_the_map(cx: &mut TestAppContext) {
     let (fake, window, view) = search_setup(cx);
     let old = run("codex:old", "api", |r| {
@@ -1861,17 +1861,13 @@ fn cmd_k_searches_stale_runs_and_shift_enter_shows_the_map(cx: &mut TestAppConte
 }
 
 /// The bounds of the element registered as `id` in the last frame.
-fn bounds(
-    cx: &mut TestAppContext,
-    window: Window_,
-    id: &str,
-) -> gpui_kit::Bounds<gpui_kit::Pixels> {
-    let id = gpui_kit::ElementId::Name(SharedString::from(id.to_string()));
+fn bounds(cx: &mut TestAppContext, window: Window_, id: &str) -> gpui::Bounds<gpui::Pixels> {
+    let id = gpui::ElementId::Name(SharedString::from(id.to_string()));
     cx.update_window(window.into(), |_, window, _| window.find(id).bounds())
         .unwrap()
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn the_search_button_sits_beside_the_project_selector(cx: &mut TestAppContext) {
     let (_fake, window, _view) = search_setup(cx);
     let search = bounds(cx, window, "agents-search");
@@ -1882,7 +1878,7 @@ fn the_search_button_sits_beside_the_project_selector(cx: &mut TestAppContext) {
     assert!(projects.left() - search.right() <= px(4.));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn arrow_keys_move_the_selection_and_a_click_opens_a_result(cx: &mut TestAppContext) {
     let (fake, window, view) = search_setup(cx);
     fake.on_post(
@@ -1906,7 +1902,7 @@ fn arrow_keys_move_the_selection_and_a_click_opens_a_result(cx: &mut TestAppCont
     assert!(!has_dialog(cx, window));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_failed_full_list_keeps_searching_the_board_runs(cx: &mut TestAppContext) {
     let (fake, window, view) = loaded(cx, vec![run("codex:a", "api", |_| {})]);
     fake.fail(Method::Get, &list_path(true, true), 500, "500: boom");
@@ -1918,7 +1914,7 @@ fn a_failed_full_list_keeps_searching_the_board_runs(cx: &mut TestAppContext) {
     draw(cx, window);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn the_board_with_both_toggles_on_searches_its_own_list(cx: &mut TestAppContext) {
     let (fake, window, view) = loaded(cx, vec![run("codex:a", "api", |_| {})]);
     fake.on_get(
@@ -1941,7 +1937,7 @@ fn the_board_with_both_toggles_on_searches_its_own_list(cx: &mut TestAppContext)
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn typing_after_a_toolbar_click_opens_the_search_but_not_in_the_projects_filter(
     cx: &mut TestAppContext,
 ) {
@@ -2022,7 +2018,7 @@ fn rows(cx: &mut TestAppContext, view: &Entity<AgentsView>) -> Vec<String> {
     })
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn the_layout_toggle_switches_and_persists_with_the_hidden_projects(cx: &mut TestAppContext) {
     let (_, window, view) = loaded(cx, five());
     let dir = tempfile::tempdir().unwrap();
@@ -2054,7 +2050,7 @@ fn the_layout_toggle_switches_and_persists_with_the_hidden_projects(cx: &mut Tes
     assert_eq!(stored.hidden_projects, vec!["y"]);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn an_unknown_stored_layout_is_ignored(cx: &mut TestAppContext) {
     let _ = cx;
     let dir = tempfile::tempdir().unwrap();
@@ -2065,7 +2061,7 @@ fn an_unknown_stored_layout_is_ignored(cx: &mut TestAppContext) {
     assert_eq!(prefs.layout.as_deref().and_then(Layout::parse), None);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn tabs_count_every_column_and_filter_the_rows(cx: &mut TestAppContext) {
     let (_, window, view) = list_open(cx);
     let counts = read(cx, &view, |v| {
@@ -2097,7 +2093,7 @@ fn tabs_count_every_column_and_filter_the_rows(cx: &mut TestAppContext) {
     assert_eq!(rows(cx, &view).len(), 4);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn each_sort_header_orders_rows_and_a_second_click_reverses(cx: &mut TestAppContext) {
     let (_, window, view) = list_open(cx);
     // Default: column urgency, then newest.
@@ -2122,7 +2118,7 @@ fn each_sort_header_orders_rows_and_a_second_click_reverses(cx: &mut TestAppCont
     draw(cx, window);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn projects_headless_and_stale_filters_apply_to_the_list(cx: &mut TestAppContext) {
     let (fake, window, view) = list_open(cx);
     with_view(cx, window, &view, |v, _, cx| {
@@ -2159,7 +2155,7 @@ fn projects_headless_and_stale_filters_apply_to_the_list(cx: &mut TestAppContext
     draw(cx, window);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_row_click_opens_the_pane_and_the_row_button_opens_the_terminal(cx: &mut TestAppContext) {
     let (fake, window, view) = list_open(cx);
     let a = five().remove(0);
@@ -2187,7 +2183,7 @@ fn a_row_click_opens_the_pane_and_the_row_button_opens_the_terminal(cx: &mut Tes
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn arrows_move_the_selection_and_enter_opens_the_pane(cx: &mut TestAppContext) {
     let (fake, window, view) = list_open(cx);
     let selected = |cx: &mut TestAppContext| read(cx, &view, |v| v.list_selected.clone());
@@ -2231,7 +2227,7 @@ fn arrows_move_the_selection_and_enter_opens_the_pane(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn the_selection_survives_a_poll(cx: &mut TestAppContext) {
     let (_, window, view) = list_open(cx);
     press(cx, window, "down");
@@ -2246,7 +2242,7 @@ fn the_selection_survives_a_poll(cx: &mut TestAppContext) {
     assert_eq!(read(cx, &view, |v| v.layout), Layout::List);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn select_mode_toggles_rows_for_gather(cx: &mut TestAppContext) {
     let (_, window, view) = list_open(cx);
     click(cx, window, "agents-select");
@@ -2266,7 +2262,7 @@ fn select_mode_toggles_rows_for_gather(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn an_empty_tab_and_a_failed_first_load_show_their_states(cx: &mut TestAppContext) {
     let (_, window, view) = list_open(cx);
     with_view(cx, window, &view, |v, _, cx| {

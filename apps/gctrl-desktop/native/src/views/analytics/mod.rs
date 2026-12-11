@@ -25,13 +25,13 @@ pub use usage::{NetWindow, UsageTab};
 use crate::kernel::api::analytics::SessionKind;
 use crate::shell::{AnalyticsTab, Nav, Route};
 use crate::ui::{self, hue};
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::{
+use gpui::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::tooltip::Tooltip;
 
 /// The shown tab.
 pub enum Body {

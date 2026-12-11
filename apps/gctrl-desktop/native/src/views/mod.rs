@@ -11,7 +11,7 @@ pub mod schedule;
 pub mod settings;
 
 use crate::shell::{BoardView, Nav, Route};
-use gpui_kit::{AnyView, App, AppContext as _, Window};
+use gpui::{AnyView, App, AppContext as _, Window};
 
 pub fn build(route: &Route, nav: Nav, window: &mut Window, cx: &mut App) -> AnyView {
     match route.clone() {

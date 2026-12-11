@@ -5,9 +5,9 @@ use crate::kernel::Method;
 use crate::kernel::fake::FakeKernel;
 use crate::testing;
 use crate::views::issues::tests::{ISSUES, PROJECTS, issue, project};
+use gpui::{Bounds, Entity, Pixels, SharedString, TestAppContext, WindowHandle, point};
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Bounds, Entity, Pixels, SharedString, TestAppContext, WindowHandle, point};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -130,7 +130,7 @@ fn padding_widens_the_range_to_today() {
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn shows_no_project_without_a_route_key(cx: &mut TestAppContext) {
     let fake = kernel(default_rows());
     let (window, _) = open(cx, fake.clone(), None);
@@ -138,7 +138,7 @@ fn shows_no_project_without_a_route_key(cx: &mut TestAppContext) {
     assert!(fake.sent_to(Method::Get, GANTT).is_empty());
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn shows_kernel_starting_until_projects_load(cx: &mut TestAppContext) {
     testing::init(cx, kernel(vec![]));
     let (window, _) = testing::open_view(cx, |window, cx| {
@@ -147,7 +147,7 @@ fn shows_kernel_starting_until_projects_load(cx: &mut TestAppContext) {
     assert!(has(cx, window, "board-starting"));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn loads_lanes_bars_and_the_unscheduled_tray(cx: &mut TestAppContext) {
     let (window, view) = open(cx, kernel(default_rows()), Some("ALP"));
     assert!(has(cx, window, "lane-todo"));
@@ -172,7 +172,7 @@ fn loads_lanes_bars_and_the_unscheduled_tray(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(view.read(cx).board.issues.as_ref().map(Vec::len), Some(2)));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_gantt_error_with_no_data_shows_retry(cx: &mut TestAppContext) {
     let fake = kernel(vec![]);
     fake.fail(Method::Get, GANTT, 404, "project not found: p1");
@@ -189,14 +189,14 @@ fn a_gantt_error_with_no_data_shows_retry(cx: &mut TestAppContext) {
     assert!(has(cx, window, "bar-ALP-1"));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn an_empty_project_shows_the_axis_and_no_lanes(cx: &mut TestAppContext) {
     let (window, _) = open(cx, kernel(vec![]), Some("ALP"));
     assert!(has(cx, window, "gantt-time"));
     assert!(!has(cx, window, "lane-todo"));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn dragging_a_bar_reschedules_by_whole_days(cx: &mut TestAppContext) {
     let fake = kernel(default_rows());
     fake.on(
@@ -230,7 +230,7 @@ fn dragging_a_bar_reschedules_by_whole_days(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_failed_reschedule_restores_the_dates(cx: &mut TestAppContext) {
     let fake = kernel(default_rows());
     fake.fail(
@@ -258,7 +258,7 @@ fn a_failed_reschedule_restores_the_dates(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn dragging_the_end_edge_moves_only_the_due_date(cx: &mut TestAppContext) {
     let fake = kernel(default_rows());
     fake.on(
@@ -276,7 +276,7 @@ fn dragging_the_end_edge_moves_only_the_due_date(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn dropping_a_bar_in_another_lane_moves_the_issue(cx: &mut TestAppContext) {
     let fake = kernel(default_rows());
     fake.on_post(
@@ -306,7 +306,7 @@ fn dropping_a_bar_in_another_lane_moves_the_issue(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn a_failed_lane_move_restores_the_status(cx: &mut TestAppContext) {
     let fake = kernel(default_rows());
     fake.fail(
@@ -328,7 +328,7 @@ fn a_failed_lane_move_restores_the_status(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn dropping_an_unscheduled_issue_on_the_axis_schedules_it(cx: &mut TestAppContext) {
     let fake = kernel(default_rows());
     fake.on(
@@ -360,7 +360,7 @@ fn dropping_an_unscheduled_issue_on_the_axis_schedules_it(cx: &mut TestAppContex
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn dropping_an_unscheduled_issue_in_a_lane_also_moves_it(cx: &mut TestAppContext) {
     let fake = kernel(default_rows());
     fake.on(
@@ -396,7 +396,7 @@ fn dropping_an_unscheduled_issue_in_a_lane_also_moves_it(cx: &mut TestAppContext
     );
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn cancelled_bars_are_read_only(cx: &mut TestAppContext) {
     let fake = kernel(vec![row(
         "ALP-9",
@@ -413,7 +413,7 @@ fn cancelled_bars_are_read_only(cx: &mut TestAppContext) {
     assert!(fake.sent().iter().all(|r| r.method == Method::Get));
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn zoom_buttons_change_the_column_width(cx: &mut TestAppContext) {
     let (window, view) = open(cx, kernel(default_rows()), Some("ALP"));
     cx.update_window(window.into(), |_, window, cx| {
@@ -426,7 +426,7 @@ fn zoom_buttons_change_the_column_width(cx: &mut TestAppContext) {
     assert_eq!(f32::from(bar.size.width), 5. * 180.);
 }
 
-#[gpui_kit::test]
+#[gpui::test]
 fn clicking_a_bar_opens_the_issue(cx: &mut TestAppContext) {
     let fake = kernel(default_rows());
     fake.on_get("/api/board/issues/ALP-1/comments", json!([]));

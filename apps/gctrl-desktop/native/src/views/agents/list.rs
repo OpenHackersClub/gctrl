@@ -16,17 +16,17 @@ use crate::kernel::api::agents::AgentRun;
 use crate::platform::external_url;
 use crate::ui::{self, hue, time};
 use chrono::{DateTime, Utc};
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    relative, uniform_list,
+};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
-    relative, uniform_list,
-};
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -638,7 +638,7 @@ impl AgentsView {
             } else if cursor {
                 hue::zinc(600)
             } else {
-                gpui_kit::transparent_black()
+                gpui::transparent_black()
             })
             .when(inspected || selected || cursor, |d| d.bg(hue::zinc(900)))
             .cursor_pointer()

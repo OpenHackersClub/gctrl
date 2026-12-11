@@ -8,15 +8,15 @@ use super::lanes::{GatherPreview, gather_preview};
 use crate::kernel;
 use crate::kernel::api::agents::{self, AgentRun, MacosSpace};
 use crate::ui::hue;
+use gpui::{
+    Context, IntoElement, ParentElement as _, Render, Styled as _, Task, WeakEntity, Window, div,
+    px,
+};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
-use gpui_kit::{
-    Context, IntoElement, ParentElement as _, Render, Styled as _, Task, WeakEntity, Window, div,
-    px,
-};
 
 pub struct GatherDialog {
     board: WeakEntity<AgentsView>,
