@@ -1,6 +1,6 @@
 # Agent Panel
 
-> A kanban board of every coding-agent conversation on the machine: Claude Code, Codex, Hermes Agent and Pi. Columns show state, swimlanes group runs by project, and a click focuses the live terminal pane or resumes the conversation in iTerm2. Selected runs can be gathered into one iTerm2 window on a chosen macOS Space, and the New agent page starts Claude Code or Codex in a project with a first prompt. The board rebuilds from the harnesses' own stores, so it survives an app restart and a reboot.
+> A kanban board of every coding-agent conversation on the machine: Claude Code, Codex, Hermes Agent, Pi and Antigravity CLI. Columns show state, swimlanes group runs by project, and a click focuses the live terminal pane or resumes the conversation in iTerm2. Selected runs can be gathered into one iTerm2 window on a chosen macOS Space, and the New agent page starts Claude Code or Codex in a project with a first prompt. The board rebuilds from the harnesses' own stores, so it survives an app restart and a reboot.
 
 **Status**: in progress. Slices: [ROADMAP § Agent Panel](../../gctrl/ROADMAP.md#agent-panel--in-progress).
 **Scope**: kernel driver `gctrl-driver-agents`, mac-comm `launch`, `open_window`, `focus_tty` and `close_tty`, driver-macos `switch_to`, the gctrl-board `/agents` and `/agents/new` pages.
@@ -8,11 +8,11 @@
 
 ## Terms
 
-1. **Harness**: the agent CLI that owns a conversation. Values: `claude-code`, `codex`, `hermes`, `pi`.
+1. **Harness**: the agent CLI that owns a conversation. Values: `claude-code`, `codex`, `hermes`, `pi`, `antigravity`.
 2. **Adapter**: the driver module that reads one harness's store and attributes its processes. Each adapter returns run records; the index turns records into runs.
-3. **Run**: one conversation in one harness, identified by `<harness-prefix>:<native id>` (`claude:…`, `codex:…`, `hermes:…`, `pi:…`).
+3. **Run**: one conversation in one harness, identified by `<harness-prefix>:<native id>` (`claude:…`, `codex:…`, `hermes:…`, `pi:…`, `antigravity:…`).
 4. **Live**: a harness process for the run exists. See § Liveness.
-5. **Headless**: a run with no interactive terminal: Codex `source = exec`, a Claude transcript whose `entrypoint` is `sdk-cli`, or a Hermes session whose `source` is neither `cli` nor `tui` (gateway sessions such as Telegram and cron).
+5. **Headless**: a run with no interactive terminal: Codex `source = exec`, a Claude transcript whose `entrypoint` is `sdk-cli`, or a Hermes session whose `source` is neither `cli` nor `tui` (gateway sessions such as Telegram and cron), or an Antigravity run whose process has no tty or runs in print mode (`-p`, `--print`, `--prompt`).
 6. **Stale**: a run that is not live and has no activity for 7 days or more.
 7. **Gather**: resuming a set of runs as tabs of one new iTerm2 window on one Space.
 8. **Message**: one Claude Code cross-session message. The sender's transcript holds a `SendMessage` tool call with `recipient_kind = "session"` whose result carries `msg_id`; the receiver's transcript holds a `user` line whose `origin` has `kind = "peer"` and the same `msg_id`.
@@ -36,6 +36,9 @@ The driver reads harness stores and never writes them.
 | Codex | Tail of the thread's rollout JSONL | Last `response_item` message with `role = user`; last `event_msg` of type `task_started`, `task_complete` or `turn_aborted` |
 | Hermes Agent | `$HERMES_HOME/state.db` → `sessions`, `messages` (default `~/.hermes`) | `sessions.{id, source, cwd, title, model, started_at, ended_at, end_reason, parent_session_id, archived, input_tokens, output_tokens, actual_cost_usd, estimated_cost_usd}`; per session the first and last `user` message, and the role and `tool_calls` of the newest message |
 | Pi | `<sessions>/--<cwd>--/<timestamp>_<id>.jsonl`, where `<sessions>` is `$PI_CODING_AGENT_SESSION_DIR`, else `$PI_CODING_AGENT_DIR/sessions`, else `~/.pi/agent/sessions` | Header `session.{id, cwd, timestamp}`; `session_info.name`; `model_change.modelId`; `message.message.{role, content, model, stopReason}` |
+| Antigravity | `~/.gemini/antigravity-cli/conversation_summaries.db` → `conversation_summaries` (no environment variable moves the store) | `conversation_id`, `title`, `preview`, `workspace_uris` (JSON array of `file://` URIs; the first is the cwd, percent-decoded), `last_modified_time`, `last_user_input_time`, `status` (`CASCADE_RUN_STATUS_RUNNING`, `CASCADE_RUN_STATUS_IDLE`), `killed`, `parent_conversation_id`; the unset time is `0001-01-01 00:00:00+00:00` |
+| Antigravity | Last 1 MiB of `~/.gemini/antigravity-cli/history.jsonl` | Entries with a `conversationId` and no `type` of `slash_command`: `display` (the prompt), `timestamp` (ms) |
+| Antigravity | `~/.gemini/antigravity-cli/presence/<conversation id>.lock`, open in the running `agy` process (`lsof -p`) | Which conversation a process runs |
 | All | `ps -axo pid=,lstart=,tty=,command=` with `LC_ALL=C TZ=UTC`, and `lsof -a -d cwd` | pid liveness, process start time, tty, argv and cwd |
 
 Rules:
@@ -44,21 +47,23 @@ Rules:
 2. The driver never opens `<config>/sessions/*.key`. Those files hold socket credentials.
 3. Codex rows with `thread_source` other than `user` (guardian reviews, subagents) are excluded.
 4. The driver parses JSONL transcripts (Claude, Pi) incrementally from the last byte offset. A file read for the first time is parsed whole when it is at most 576 KiB, else as its first 64 KiB and last 512 KiB. A file that shrinks is parsed again from the start.
-5. SQLite stores (Codex, Hermes) open with `mode=ro`. When the harness is not running, the WAL index is absent and a read-only connection cannot create it. The driver then opens the database with `immutable=1`, which is safe because with no `-wal` file the main database file holds every committed write. Queries read `PRAGMA table_info` first and treat missing columns as `NULL`.
+5. SQLite stores (Codex, Hermes, Antigravity) open with `mode=ro`. When the harness is not running, the WAL index is absent and a read-only connection cannot create it. The driver then opens the database with `immutable=1`, which is safe because with no `-wal` file the main database file holds every committed write. Queries read `PRAGMA table_info` first and treat missing columns as `NULL`.
 6. Hermes context compression ends a session with `end_reason = 'compression'` and continues in a child session. A chain MUST retain the oldest session's run identity, `started_at` and first prompt; `native_id` MUST identify the newest session for resuming. Hermes rows with active-message tracking (`messages.active`) count only active messages.
 7. A session-map tool result follows its call and prints the whole map, so it overrides the call's input. Only transcript lines that name `session-map__update`, `goal_status`, or a printed `Goal:` / `Status:` line are parsed in full. When a first read of a transcript changed in the last 7 days finds no printed map in its tail, the driver scans the skipped middle backward, up to 64 MiB, and stops at the newest printed map.
 8. A run's session map comes from the first source that holds it: for Claude Code, the session-map mod's store, then the transcript; for Codex, the thread's `/goal`. A map reported to the kernel replaces a Claude Code map when its `updated_at` is newer. On a Codex run the reported map keeps the `/goal` objective as its pinned goal, and takes the goal's status when the goal changed last. The mod's store is read again only when its file changes; when two config dirs hold the same session, the newer map wins. Store fields of an unknown shape are read leniently.
 9. A Codex `/goal` maps to a pinned goal with status `active` (`active`), `blocked` (`blocked`, `usage_limited`, `budget_limited`, the last two with the limit as summary), `done` (`complete`), or no status with summary `Goal paused` (`paused`).
 10. A prompt shown on a card excludes harness-injected text: lines that start with `<`, the AGENTS.md preamble, and messages relayed from another agent session.
+11. An Antigravity row with a `parent_conversation_id` whose parent row exists is a sub-agent, not a run. It folds into its top-level ancestor: the run is busy while the conversation or a descendant has `status = CASCADE_RUN_STATUS_RUNNING` and `killed` is not set, `updated_at` is the newest `last_modified_time` among them, and a lock held for a sub-agent's conversation attributes its process to the ancestor. A conversation with no `last_modified_time` uses `last_user_input_time`, else its latest prompt in `history.jsonl`, else the Unix epoch. `started_at` is the first prompt in `history.jsonl`, else `updated_at`. The title is the row's `title`, else its `preview`, else the last prompt; `name` is the row's `title`. A conversation with no `file://` workspace uses the home directory. The store records no cost, token count or model that the driver reads.
 
 ## Liveness
 
 1. **Claude Code**: a registry entry MUST have a live pid whose normalized process start time equals its `procStart`. An entry without `procStart` MUST identify a `claude` CLI process instead.
-2. **Codex, Hermes, Pi**: the driver attributes harness processes to runs.
-   1. A harness process is one whose executable is the harness name (`codex`, `hermes`, `pi`), or an interpreter (`node`, `bun`, `deno`, `python`, `python3`, `python3.N`) whose first argument is a script with that name. Codex processes inside an `.app` bundle are excluded.
+2. **Codex, Hermes, Pi, Antigravity**: the driver attributes harness processes to runs.
+   1. A harness process is one whose executable is the harness name (`codex`, `hermes`, `pi`, `agy`), or an interpreter (`node`, `bun`, `deno`, `python`, `python3`, `python3.N`) whose first argument is a script with that name. Codex processes inside an `.app` bundle are excluded.
    2. One process per tty counts: the lowest pid, which is the parent of any helper it spawned.
    3. A process whose argv contains a run id belongs to that run. For Hermes, an id earlier in a compression chain belongs to the chain's run.
    4. Otherwise the process belongs to the most recently updated unclaimed interactive run whose cwd equals the process cwd (`lsof`).
+   5. Antigravity: a process that holds `presence/<id>.lock` open runs conversation `<id>`, tty or not, and rules 2 to 4 apply only to the `agy` processes that hold none. Lock files remain after `agy` exits, so only a lock a process holds open counts.
 
 ## Model
 
@@ -67,12 +72,12 @@ The index lives in kernel memory. It is built on a background thread at kernel s
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `id` | string | `<harness-prefix>:<conversation id>`; Hermes uses the compression chain's root id, other harnesses use `native_id` |
-| `harness` | `claude-code` \| `codex` \| `hermes` \| `pi` | Owning harness |
+| `harness` | `claude-code` \| `codex` \| `hermes` \| `pi` \| `antigravity` | Owning harness |
 | `native_id` | string | The harness's own session or thread id |
-| `title` | string | Claude custom title; Codex thread name or title; Hermes session title; Pi session name; else the first prompt (cut to 120 chars) |
-| `name` | string \| null | Claude `agent-name` (the `/rename` name), else the session-map name; Codex thread name; Hermes title; Pi session name |
+| `title` | string | Claude custom title; Codex thread name or title; Hermes session title; Pi session name; Antigravity title, else preview; else the first prompt (cut to 120 chars) |
+| `name` | string \| null | Claude `agent-name` (the `/rename` name), else the session-map name; Codex thread name; Hermes title; Pi session name; Antigravity title |
 | `project_key` | string | See § Project key |
-| `cwd` | string | Working directory of the run. A Hermes session with no recorded cwd uses the home directory. |
+| `cwd` | string | Working directory of the run. A Hermes session or Antigravity conversation with no recorded cwd uses the home directory. |
 | `cwd_exists` | boolean | Whether `cwd` exists now |
 | `worktree` | string \| null | The cwd's directory name when the cwd is a linked git worktree |
 | `git_branch` | string \| null | Branch at the last record (Claude, Codex) |
@@ -118,6 +123,7 @@ The index lives in kernel memory. It is built on a background thread at kernel s
 | Codex | The rollout's last turn event is `task_started`; with no turn event in the tail, the rollout changed in the last 10 s |
 | Hermes Agent | The newest message has role `user` or `tool`, or role `assistant` with tool calls |
 | Pi | The newest message has role `user` or `toolResult`, or role `assistant` with `stopReason = toolUse` |
+| Antigravity | The conversation or a sub-agent has `status = CASCADE_RUN_STATUS_RUNNING` and `killed` is not set |
 
 The **Needs you** column is computed by the board. A live run is in Needs you when an open inbox message with `requires_action = true` has `context.session_id` equal to the run's `native_id`, or when its `progress.status` is `blocked` or `handoff`. The kernel driver makes no assumptions about apps.
 
@@ -217,7 +223,7 @@ A body with no ids returns 400. When opening the window fails, the call returns 
 | Sent by a process inside a live agent run | 403 | `starting a run comes from the operator, not from inside agent run <id>`; the check is the one approval makes |
 | Automation denied | 403 | From mac-comm |
 
-`POST /api/agents/{id}/map` reports a session map for any harness, so a Codex, Hermes or Pi session (or a hook) can show the same goal, steps and hand-offs as a Claude session:
+`POST /api/agents/{id}/map` reports a session map for any harness, so a Codex, Hermes, Pi or Antigravity session (or a hook) can show the same goal, steps and hand-offs as a Claude session:
 
 ```json
 { "goal": "Fix billing rounding", "status": "active", "summary": "patch written",
@@ -347,6 +353,7 @@ sequenceDiagram
    | Codex | `codex resume -c tui.resume_cwd=current <id>` |
    | Hermes Agent | `hermes --resume <id>` |
    | Pi | `pi --session <id>` |
+   | Antigravity | `agy --conversation <id>` |
 
 2. `<id>` matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`: it starts with a letter or digit, so an id read from a harness store never becomes a flag. A run whose id fails has no `resume_command`, Open returns 400, and gather skips it (`invalid_id`) before stopping it. Every argv token, `<id>` included, matches `^[A-Za-z0-9._=:/@+-]{1,128}$`. `<cwd>` passes the mac-comm `cwd` validator, which excludes `'`, so single quotes are safe.
 3. AppleScript receives the command as an `argv` item and never concatenates it into script text.
@@ -442,6 +449,7 @@ sequenceDiagram
    | Codex | `codex -- "$(command cat '<file>')"` |
    | Hermes Agent | None: its CLI takes a prompt only in one-shot mode (`-z`, `chat -q`) |
    | Pi | None |
+   | Antigravity | None: `agy -i` takes the prompt as its own value, so the `--` the launcher writes before it would be read as the prompt |
 
    With an empty prompt the command is the bare harness name.
 3. The kernel must not put prompt text in the command. It writes the trimmed prompt to `prompt-<random>.txt` under `<data dir>/gctrl/agent-prompts/` (`~/Library/Application Support` on macOS), file mode 0600, directory mode 0700. A command substitution inside double quotes is one word and is not expanded again, so `$`, quotes, backticks and newlines reach the harness unchanged. `--` ends option parsing, so a prompt that starts with `-` is not read as a flag. The file path passes the mac-comm `cwd` validator.
@@ -453,7 +461,7 @@ sequenceDiagram
 
 1. Add a `Harness` variant with its run-id prefix, resume argv and, when its CLI takes a first prompt in an interactive session, start argv (`model.rs`).
 2. Add an adapter that implements `Adapter::scan` and returns one `RunRecord` per run (`adapter.rs` is the contract). An adapter without a live registry attributes processes with `adapter::match_processes`.
-3. Register the adapter in `Paths::adapters` with its store path and environment override.
+3. Register the adapter in `Paths::adapters` with its store path and, when the harness has one, its environment override.
 4. Add the harness mark to the board card.
 
 ## Board page
@@ -464,7 +472,7 @@ sequenceDiagram
 3. Header toggles: **Show headless** and **Show stale (7d+)**. Both are off by default and map to the query parameters.
    **Projects** is a multi-select of the swimlanes to show: one checkbox per project with its run count and a live mark, a text filter, **All**, **None**, **Live only** (projects with a live run), and **only** per project. The page stores the hidden projects in `localStorage` (`gctrl.agents.hiddenProjects`), so a new project shows by default. Column counts and the run total count only shown projects.
 4. A card identifies the run by what it is working on:
-   1. Top row: a harness mark (CC, CX, HM, PI) and `name [worktree]`. A run with no name shows `agent-<harness>` (`agent-claudecode`, `agent-codex`, `agent-hermes`, `agent-pi`), dimmed.
+   1. Top row: a harness mark (CC, CX, HM, PI, AG) and `name [worktree]`. A run with no name shows `agent-<harness>` (`agent-claudecode`, `agent-codex`, `agent-hermes`, `agent-pi`, `agent-antigravity`), dimmed.
    2. The goal, up to two lines. With no goal, the title.
    3. Where the work stands: a `blocked`, `handoff` or `done` chip, then the current step (else the summary) and `steps_done/steps_total`.
    4. Bottom row: the branch, the relative `updated_at`, cost or tokens, and a PR chip. A run in `gather_queue` shows **waiting to move**.
