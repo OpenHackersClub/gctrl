@@ -1,6 +1,7 @@
 //! In-memory index of agent runs, rebuilt from the harness adapters.
 
 use crate::adapter::{Adapter, RunRecord, ScanCtx};
+use crate::antigravity::AntigravityAdapter;
 use crate::captures::{read_image, NewPost, Store};
 use crate::claude::ClaudeAdapter;
 use crate::codex::CodexAdapter;
@@ -41,6 +42,7 @@ pub struct Paths {
     pub codex_home: PathBuf,
     pub hermes_home: PathBuf,
     pub pi_sessions: PathBuf,
+    pub antigravity_home: PathBuf,
     /// Where maps reported through `POST /api/agents/{id}/map` are kept.
     pub maps_dir: PathBuf,
     /// Where `POST /api/agents` writes first prompts for the shell to read.
@@ -56,6 +58,7 @@ impl Paths {
             codex_home: home.join(".codex"),
             hermes_home: home.join(".hermes"),
             pi_sessions: home.join(".pi").join("agent").join("sessions"),
+            antigravity_home: home.join(".gemini").join("antigravity-cli"),
             maps_dir: home.join(".gctrl").join("agent-maps"),
             prompts_dir: home.join(".gctrl").join("agent-prompts"),
             captures_dir: home.join(".gctrl").join("agent-captures"),
@@ -97,8 +100,9 @@ impl Paths {
         vec![
             Box::new(ClaudeAdapter::new(self.home.clone())),
             Box::new(CodexAdapter::new(self.codex_home.clone())),
-            Box::new(HermesAdapter::new(self.hermes_home.clone(), home)),
+            Box::new(HermesAdapter::new(self.hermes_home.clone(), home.clone())),
             Box::new(PiAdapter::new(self.pi_sessions.clone())),
+            Box::new(AntigravityAdapter::new(self.antigravity_home.clone(), home)),
         ]
     }
 }
@@ -829,6 +833,8 @@ mod tests {
         assert_eq!(h.argv, vec!["hermes", "--resume", "20260420_134853_5501ee"]);
         let p = launch_request(Harness::Pi, CODEX_ID, "/w/api").unwrap();
         assert_eq!(p.argv, vec!["pi", "--session", CODEX_ID]);
+        let a = launch_request(Harness::Antigravity, CLAUDE_SID, "/w/api").unwrap();
+        assert_eq!(a.argv, vec!["agy", "--conversation", CLAUDE_SID]);
         for harness in Harness::ALL {
             assert!(shell_command(&launch_request(harness, CLAUDE_SID, "/w/api").unwrap()).is_ok());
         }

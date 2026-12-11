@@ -5,6 +5,7 @@ export const HARNESS_LABEL: Record<AgentHarness, string> = {
   codex: "Codex",
   hermes: "Hermes Agent",
   pi: "Pi",
+  antigravity: "Antigravity",
 }
 
 /** The last project and harness a run started with, restored on the next visit. */

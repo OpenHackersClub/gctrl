@@ -613,7 +613,7 @@ export interface ScheduleRunNowResult {
 // ── Agent panel (kernel driver-agents, /api/agents) ──
 // Spec: vault/specs/architecture/apps/agent-panel.md § Model.
 
-export type AgentHarness = "claude-code" | "codex" | "hermes" | "pi"
+export type AgentHarness = "claude-code" | "codex" | "hermes" | "pi" | "antigravity"
 
 /** Kernel-derived state. Needs you is computed by the board from the inbox. */
 export type AgentRunState = "running" | "idle" | "resumable" | "done"

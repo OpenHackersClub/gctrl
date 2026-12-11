@@ -29,6 +29,7 @@ pub enum Harness {
     Codex,
     Hermes,
     Pi,
+    Antigravity,
     /// A harness this build does not know yet.
     #[serde(other)]
     Other,
@@ -41,6 +42,7 @@ impl Harness {
             Harness::Codex => "codex",
             Harness::Hermes => "hermes",
             Harness::Pi => "pi",
+            Harness::Antigravity => "antigravity",
             Harness::Other => "other",
         }
     }
@@ -682,6 +684,9 @@ mod tests {
     fn unknown_enum_values_decode_leniently() {
         let h: Harness = serde_json::from_str("\"aider\"").unwrap();
         assert_eq!(h, Harness::Other);
+        let h: Harness = serde_json::from_str("\"antigravity\"").unwrap();
+        assert_eq!(h, Harness::Antigravity);
+        assert_eq!(h.as_str(), "antigravity");
         let s: LiveStatus = serde_json::from_str("\"sleeping\"").unwrap();
         assert_eq!(s, LiveStatus::Unknown);
     }

@@ -122,6 +122,7 @@ Observe & Eval owns both the **substrate** (metrics, prompts, judges, datasets, 
 | Agent network and task graphs | `GET /api/agents/graph` and `GET /api/agents/{id}/tasks`; desktop Network and Tasks pages | P1 | Board page | [#273](https://github.com/OpenHackersClub/gctrl/issues/273) |
 | Captures on the task graph | Transcript images and posted files on task-graph nodes; thumbnail strip and viewer | P1 | Agent network and task graphs | [#274](https://github.com/OpenHackersClub/gctrl/issues/274) |
 | Kanban and list | Desktop board switches to a list with column tabs and sortable headers | P2 | Board page | [#275](https://github.com/OpenHackersClub/gctrl/issues/275) |
+| Antigravity runs | Board lists Antigravity CLI conversations with liveness, sub-agents and resume | P1 | Board page | [#282](https://github.com/OpenHackersClub/gctrl/issues/282) |
 
 **Done when:** after a reboot, the `/agents` page lists every non-stale interactive run by project, and one click reopens a run in iTerm2 in its original directory.
 
