@@ -144,6 +144,11 @@ pub fn is_pi_cli(p: &Proc) -> bool {
     runs_program(p, "pi")
 }
 
+/// True for an Antigravity CLI process.
+pub fn is_agy_cli(p: &Proc) -> bool {
+    runs_program(p, "agy")
+}
+
 /// True for a login shell or interactive shell, the processes left on a tty
 /// after its agent exits.
 pub fn is_shell(p: &Proc) -> bool {
@@ -168,6 +173,44 @@ pub fn parse_lsof_cwd(out: &str) -> HashMap<u32, String> {
         }
     }
     map
+}
+
+/// Parse `lsof -Fpn -p <pids>` output into pid → open file names.
+pub fn parse_lsof_names(out: &str) -> HashMap<u32, Vec<String>> {
+    let mut map: HashMap<u32, Vec<String>> = HashMap::new();
+    let mut pid: Option<u32> = None;
+    for line in out.lines() {
+        if let Some(rest) = line.strip_prefix('p') {
+            pid = rest.parse().ok();
+        } else if let Some(name) = line.strip_prefix('n') {
+            if let Some(p) = pid {
+                map.entry(p).or_default().push(name.to_string());
+            }
+        }
+    }
+    map
+}
+
+/// The names of the files each of `pids` holds open.
+pub fn open_files(pids: &[u32]) -> HashMap<u32, Vec<String>> {
+    if pids.is_empty() {
+        return HashMap::new();
+    }
+    let list = pids
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    match Command::new(LSOF)
+        .args(["-nP", "-w", "-Fpn", "-p", &list])
+        .output()
+    {
+        Ok(o) => parse_lsof_names(&String::from_utf8_lossy(&o.stdout)),
+        Err(e) => {
+            tracing::warn!(error = %e, "lsof unavailable");
+            HashMap::new()
+        }
+    }
 }
 
 pub fn cwds(pids: &[u32]) -> HashMap<u32, String> {
@@ -288,6 +331,9 @@ mod tests {
         )));
         assert!(is_pi_cli(&p("node /opt/homebrew/bin/pi --session abc")));
         assert!(is_pi_cli(&p("pi")));
+        assert!(is_agy_cli(&p("/Users/me/.local/bin/agy")));
+        assert!(is_agy_cli(&p("agy --conversation x")));
+        assert!(!is_agy_cli(&p("/usr/bin/agyx")));
         assert!(!is_pi_cli(&p("/usr/bin/pip install x")));
         assert!(is_shell(&p("-zsh")));
         assert!(is_shell(&p("login -pfl me /bin/zsh")));
@@ -366,6 +412,14 @@ mod tests {
         let (_accepted, peer) = server.accept().unwrap();
         assert_eq!(peer, client.local_addr().unwrap());
         assert_eq!(tcp_peer_pid(peer), Some(std::process::id()));
+    }
+
+    #[test]
+    fn parses_lsof_names() {
+        let out = "p10\nn/a/presence/x.lock\nn/b\np11\nn/c\n";
+        let map = parse_lsof_names(out);
+        assert_eq!(map[&10], vec!["/a/presence/x.lock", "/b"]);
+        assert_eq!(map[&11], vec!["/c"]);
     }
 
     #[test]

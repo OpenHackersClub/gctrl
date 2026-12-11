@@ -1,11 +1,11 @@
 //! gctrl-driver-agents — kernel driver that indexes coding-agent runs on
-//! this machine (Claude Code, Codex, Hermes Agent, Pi), reopens them, and
+//! this machine (Claude Code, Codex, Hermes Agent, Pi, Antigravity), reopens them, and
 //! starts new ones.
 //!
 //! Spec: `vault/specs/architecture/apps/agent-panel.md`.
 //!
 //! - [`adapter`] is the per-harness contract and the shared process matcher.
-//! - [`claude`], [`codex`], [`hermes`], [`pi`] are the harness adapters.
+//! - [`claude`], [`codex`], [`hermes`], [`pi`], [`antigravity`] are the harness adapters.
 //! - [`procs`] probes the process table for liveness and ttys.
 //! - [`project`] maps a cwd to a project key, worktree name and checkout.
 //! - [`network`] and [`tasks`] build the agent network and one run's task
@@ -18,6 +18,7 @@
 //! `gctrl-mac-comm`.
 
 pub mod adapter;
+pub mod antigravity;
 pub mod captures;
 pub mod claude;
 pub mod codex;

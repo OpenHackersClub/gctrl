@@ -9,23 +9,27 @@ pub enum Harness {
     Codex,
     Hermes,
     Pi,
+    Antigravity,
 }
 
 impl Harness {
-    pub const ALL: [Harness; 4] = [
+    pub const ALL: [Harness; 5] = [
         Harness::ClaudeCode,
         Harness::Codex,
         Harness::Hermes,
         Harness::Pi,
+        Harness::Antigravity,
     ];
 
-    /// Prefix of a run id: `claude:<id>`, `codex:<id>`, `hermes:<id>`, `pi:<id>`.
+    /// Prefix of a run id: `claude:<id>`, `codex:<id>`, `hermes:<id>`, `pi:<id>`,
+    /// `antigravity:<id>`.
     pub const fn prefix(self) -> &'static str {
         match self {
             Harness::ClaudeCode => "claude",
             Harness::Codex => "codex",
             Harness::Hermes => "hermes",
             Harness::Pi => "pi",
+            Harness::Antigravity => "antigravity",
         }
     }
 
@@ -36,7 +40,9 @@ impl Harness {
         match self {
             Harness::ClaudeCode => Some(vec!["claude".into()]),
             Harness::Codex => Some(vec!["codex".into()]),
-            Harness::Hermes | Harness::Pi => None,
+            // `agy -i` takes the prompt as its own value, so the launcher's
+            // trailing `-- <prompt>` does not reach it.
+            Harness::Hermes | Harness::Pi | Harness::Antigravity => None,
         }
     }
 
@@ -47,6 +53,7 @@ impl Harness {
             Harness::Codex => vec!["codex", "resume", "-c", "tui.resume_cwd=current", native_id],
             Harness::Hermes => vec!["hermes", "--resume", native_id],
             Harness::Pi => vec!["pi", "--session", native_id],
+            Harness::Antigravity => vec!["agy", "--conversation", native_id],
         };
         argv.into_iter().map(str::to_string).collect()
     }

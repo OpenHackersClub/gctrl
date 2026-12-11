@@ -1333,6 +1333,56 @@ mod tests {
         assert!(command.ends_with(&format!(" && claude --resume {SID}")));
     }
 
+    const AGY_ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const AGY_SUB: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+    #[tokio::test]
+    async fn lists_and_resumes_an_antigravity_conversation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path().join("api");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let home = tmp.path().join(".gemini/antigravity-cli");
+        std::fs::create_dir_all(&home).unwrap();
+        let c = rusqlite::Connection::open(home.join("conversation_summaries.db")).unwrap();
+        c.execute_batch(
+            "CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text,
+               preview text, last_modified_time datetime, workspace_uris text, status text,
+               killed numeric, parent_conversation_id text);",
+        )
+        .unwrap();
+        let now = chrono::Utc::now()
+            .format("%Y-%m-%d %H:%M:%S%.6f+00:00")
+            .to_string();
+        for (id, parent) in [(AGY_ID, ""), (AGY_SUB, AGY_ID)] {
+            c.execute(
+                "INSERT INTO conversation_summaries VALUES (?1, 'Tidy the parser', '', ?2, ?3, \
+                 'CASCADE_RUN_STATUS_IDLE', 0, ?4)",
+                rusqlite::params![id, now, format!("[\"file://{}\"]", cwd.display()), parent],
+            )
+            .unwrap();
+        }
+        drop(c);
+
+        let (status, body) = call(app(tmp.path()), "GET", "/api/agents").await;
+        assert_eq!(status, StatusCode::OK);
+        let runs = body["runs"].as_array().unwrap();
+        assert_eq!(runs.len(), 1, "a sub-agent is not a run");
+        assert_eq!(runs[0]["id"], format!("antigravity:{AGY_ID}"));
+        assert_eq!(runs[0]["harness"], "antigravity");
+        assert_eq!(runs[0]["title"], "Tidy the parser");
+        assert_eq!(runs[0]["state"], "resumable");
+
+        let (status, body) = call(
+            app(tmp.path()),
+            "POST",
+            &format!("/api/agents/antigravity%3A{AGY_ID}/open?dry_run=true"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let command = body["command"].as_str().unwrap();
+        assert!(command.ends_with(&format!(" && agy --conversation {AGY_ID}")));
+    }
+
     /// A fake home whose one run sits in a Git checkout named `api`; returns
     /// the checkout as Git reports it.
     fn home_with_checkout(tmp: &std::path::Path) -> String {
@@ -1429,6 +1479,10 @@ mod tests {
         assert_eq!(status, StatusCode::NOT_FOUND);
         let (status, _) =
             post(serde_json::json!({"project": "api", "harness": "hermes", "prompt": "hi"})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _) =
+            post(serde_json::json!({"project": "api", "harness": "antigravity", "prompt": "hi"}))
+                .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         let long = "a".repeat(start::MAX_PROMPT_BYTES + 1);
         let (status, _) =
