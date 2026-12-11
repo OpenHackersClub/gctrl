@@ -387,10 +387,11 @@ pub struct Truncated {
 /// An image a run produced, listed with the node it belongs to (spec § Captures).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Capture {
-    /// `t.<file>.<offset>.<n>` (transcript) or `p.<hash>` (posted).
+    /// `t.<file>.<offset>.<n>` (transcript), `f.<file>.<offset>.<n>` (file)
+    /// or `c.<offset>.<n>` (Codex).
     pub id: String,
     pub node: String,
-    /// `transcript` or `posted`.
+    /// `transcript`, `file` or `codex`.
     pub source: String,
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -410,5 +411,8 @@ pub struct TaskGraph {
     /// Newest first.
     #[serde(default)]
     pub captures: Vec<Capture>,
+    /// Capture id → the canonical path of a file capture's image.
+    #[serde(skip)]
+    pub files: std::collections::HashMap<String, std::path::PathBuf>,
     pub truncated: Truncated,
 }

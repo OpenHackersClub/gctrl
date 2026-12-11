@@ -6,7 +6,7 @@
 //! and messages sent, and times each step. [`TaskCache`] parses a transcript
 //! once and then only the lines appended since.
 
-use crate::captures::{CaptureScan, Posted, MARKERS as CAPTURE_MARKERS, MAX_CAPTURES};
+use crate::captures::{CaptureScan, CodexScan, FileCand, Roots, MAX_CAPTURES, NAME_MAX};
 use crate::jsonl::for_each_line;
 use crate::model::{AgentRun, Capture, MapStep, TaskEdge, TaskGraph, TaskNode, Truncated};
 use crate::network::{
@@ -123,8 +123,8 @@ impl TaskState {
     }
 
     fn ingest(&mut self, offset: u64, raw: &[u8]) {
-        let wanted = MARKERS.iter().chain(CAPTURE_MARKERS.iter());
-        if !wanted.into_iter().any(|m| memmem::find(raw, m).is_some()) {
+        let captures = self.caps.wants(raw);
+        if !captures && !MARKERS.iter().any(|m| memmem::find(raw, m).is_some()) {
             return;
         }
         let Ok(line) = serde_json::from_slice::<Value>(raw) else {
@@ -364,10 +364,11 @@ pub(crate) fn subagent_dir(transcript: &Path) -> PathBuf {
     transcript.with_extension("").join("subagents")
 }
 
-/// Parse states of the transcripts asked about, by path.
+/// Parse states of the transcripts and rollouts asked about, by path.
 #[derive(Default)]
 pub struct TaskCache {
     states: Mutex<HashMap<PathBuf, Arc<Mutex<TaskState>>>>,
+    rollouts: Mutex<HashMap<PathBuf, Arc<Mutex<CodexScan>>>>,
 }
 
 impl TaskCache {
@@ -379,6 +380,14 @@ impl TaskCache {
         Arc::clone(states.entry(path.to_path_buf()).or_default())
     }
 
+    fn rollout(&self, path: &Path) -> Arc<Mutex<CodexScan>> {
+        let mut rollouts = self.rollouts.lock().expect("rollout cache lock");
+        if rollouts.len() >= CACHE_MAX && !rollouts.contains_key(path) {
+            rollouts.clear();
+        }
+        Arc::clone(rollouts.entry(path.to_path_buf()).or_default())
+    }
+
     /// The task graph of `run`. `msgs` resolves messages whose recipient
     /// the live registry no longer names.
     pub(crate) fn graph(
@@ -386,9 +395,22 @@ impl TaskCache {
         run: &AgentRun,
         dir: &Directory,
         msgs: &Messages,
-        home: &Path,
-        posted: &[Posted],
+        homes: (&Path, &Path),
     ) -> TaskGraph {
+        let (home, codex_home) = homes;
+        if let Some(path) = crate::codex::rollout_path(codex_home, run) {
+            let cell = self.rollout(&path);
+            let mut scan = cell.lock().expect("rollout scan lock");
+            if let Err(e) = refresh_rollout(&path, &mut scan) {
+                tracing::debug!(error = %e, "skip rollout");
+            }
+            let src = Sources {
+                home,
+                codex: Some(&scan),
+            };
+            return build(run, dir, msgs, &TaskState::default(), &src);
+        }
+        let src = Sources { home, codex: None };
         match transcript_path(home, &run.id) {
             Some(path) => {
                 let cell = self.state(&path);
@@ -403,11 +425,23 @@ impl TaskCache {
                     .filter(|a| valid_agent_id(a))
                     .collect();
                 state.refresh_subs(&subagent_dir(&path), agents);
-                build(run, dir, msgs, &state, posted)
+                build(run, dir, msgs, &state, &src)
             }
-            None => build(run, dir, msgs, &TaskState::default(), posted),
+            None => build(run, dir, msgs, &TaskState::default(), &src),
         }
     }
+}
+
+/// Fold the lines a rollout gained since the last parse.
+fn refresh_rollout(path: &Path, scan: &mut CodexScan) -> std::io::Result<()> {
+    let len = std::fs::metadata(path)?.len();
+    if len < scan.offset {
+        *scan = CodexScan::default();
+    }
+    if len > scan.offset {
+        scan.offset = for_each_line(path, scan.offset, |o, l| scan.ingest_bytes(o, l, None))?;
+    }
+    Ok(())
 }
 
 fn node(id: String, kind: &str, label: String) -> TaskNode {
@@ -467,12 +501,18 @@ fn transcript_capture(f: &crate::captures::Found, node: String) -> Capture {
     }
 }
 
+/// What a graph build reads besides the transcript's parse state.
+struct Sources<'a> {
+    home: &'a Path,
+    codex: Option<&'a CodexScan>,
+}
+
 fn build(
     run: &AgentRun,
     dir: &Directory,
     msgs: &Messages,
     st: &TaskState,
-    posted: &[Posted],
+    src: &Sources<'_>,
 ) -> TaskGraph {
     let map = run.map.as_ref();
     let steps: &[MapStep] = map.map_or(&[], |m| m.steps.as_slice());
@@ -665,6 +705,8 @@ fn build(
     }
 
     let mut all: Vec<(Capture, u64)> = Vec::new();
+    let mut cands: Vec<(&FileCand, String)> =
+        st.caps.files.iter().map(|c| (c, anchor(&c.step))).collect();
     for f in &st.caps.found {
         all.push((transcript_capture(f, anchor(&f.step)), f.offset));
     }
@@ -673,26 +715,63 @@ fn build(
             continue;
         };
         let node = format!("agent:{agent}");
-        for f in st
-            .sub_caps
-            .get(agent)
-            .map_or(&[][..], |c| c.found.as_slice())
-        {
+        let Some(scan) = st.sub_caps.get(agent) else {
+            continue;
+        };
+        for f in &scan.found {
             all.push((transcript_capture(f, node.clone()), f.offset));
         }
+        cands.extend(scan.files.iter().map(|c| (c, node.clone())));
     }
-    for p in posted {
+    // A path named by several calls is one capture: the first call whose
+    // window holds the file's modification time.
+    let mut files: HashMap<String, PathBuf> = HashMap::new();
+    if !cands.is_empty() {
+        cands.sort_by(|a, b| {
+            (a.0.start, &a.0.file, a.0.offset, a.0.n)
+                .cmp(&(b.0.start, &b.0.file, b.0.offset, b.0.n))
+        });
+        let roots = Roots::new(src.home, &run.cwd, &run.native_id);
+        let mut seen: HashSet<PathBuf> = HashSet::new();
+        for (c, node) in cands {
+            let Some((canon, media)) = roots.verify(c) else {
+                continue;
+            };
+            if !seen.insert(canon.clone()) {
+                continue;
+            }
+            let label = canon
+                .file_name()
+                .map_or_else(|| "image".into(), |f| clip(&f.to_string_lossy(), NAME_MAX));
+            files.insert(c.id(), canon);
+            all.push((
+                Capture {
+                    id: c.id(),
+                    node,
+                    source: "file".into(),
+                    label,
+                    caption: None,
+                    media_type: media.into(),
+                    at: c.at.clone(),
+                },
+                c.offset,
+            ));
+        }
+    }
+    let current = run.progress.as_ref().and_then(|p| p.current_step.clone());
+    for f in src.codex.map_or(&[][..], |c| c.found.as_slice()) {
+        let step = f.step.clone().or_else(|| current.clone()).map(|t| norm(&t));
         all.push((
             Capture {
-                id: p.id.clone(),
-                node: anchor(&p.step.as_ref().map(|t| norm(t))),
-                source: "posted".into(),
-                label: p.name.clone(),
-                caption: p.caption.clone(),
-                media_type: p.media_type.clone(),
-                at: Some(p.at.clone()),
+                id: f.id(),
+                node: anchor(&step),
+                source: "codex".into(),
+                label: f.label.clone(),
+                caption: None,
+                media_type: f.media_type.clone(),
+                at: f.at.clone(),
             },
-            0,
+            f.offset,
         ));
     }
     all.sort_by(|a, b| b.0.at.cmp(&a.0.at).then(b.1.cmp(&a.1)));
@@ -705,6 +784,7 @@ fn build(
         nodes,
         edges,
         captures,
+        files,
         truncated: Truncated {
             tasks: skipped,
             subagents: sub_skipped,
@@ -716,7 +796,6 @@ fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::captures::Posted;
     use crate::model::{MapRef, MapReport};
     use crate::network::fixtures::*;
     use crate::network::{registry_pids, Network};
@@ -892,7 +971,7 @@ mod tests {
     fn graph(home: &Path, runs: &[AgentRun], msgs: &Messages) -> TaskGraph {
         let pids = registry_pids(home);
         let dir = Directory::new(runs, &pids);
-        TaskCache::default().graph(&runs[0], &dir, msgs, home, &[])
+        TaskCache::default().graph(&runs[0], &dir, msgs, (home, &home.join(".codex")))
     }
 
     fn has(g: &TaskGraph, from: &str, to: &str, kind: &str) -> bool {
@@ -1039,7 +1118,12 @@ mod tests {
         let pids = registry_pids(tmp.path());
         let dir = Directory::new(&runs, &pids);
         let cache = TaskCache::default();
-        let g = cache.graph(&runs[0], &dir, &Messages::default(), tmp.path(), &[]);
+        let g = cache.graph(
+            &runs[0],
+            &dir,
+            &Messages::default(),
+            (tmp.path(), &tmp.path().join(".codex")),
+        );
         let before = g.nodes.len();
         let path = tmp.path().join(format!(".claude/projects/-w/{A}.jsonl"));
         let mut body = std::fs::read_to_string(&path).unwrap();
@@ -1051,7 +1135,12 @@ mod tests {
         ));
         body.push('\n');
         std::fs::write(&path, body).unwrap();
-        let g = cache.graph(&runs[0], &dir, &Messages::default(), tmp.path(), &[]);
+        let g = cache.graph(
+            &runs[0],
+            &dir,
+            &Messages::default(),
+            (tmp.path(), &tmp.path().join(".codex")),
+        );
         assert_eq!(g.nodes.len(), before + 1);
     }
 
@@ -1068,7 +1157,12 @@ mod tests {
         let all = vec![codex.clone(), runs[1].clone()];
         let pids = registry_pids(tmp.path());
         let dir = Directory::new(&all, &pids);
-        let g = TaskCache::default().graph(&codex, &dir, &Messages::default(), tmp.path(), &[]);
+        let g = TaskCache::default().graph(
+            &codex,
+            &dir,
+            &Messages::default(),
+            (tmp.path(), &tmp.path().join(".codex")),
+        );
         let kinds: std::collections::BTreeSet<&str> =
             g.nodes.iter().map(|n| n.kind.as_str()).collect();
         assert_eq!(
@@ -1406,15 +1500,29 @@ mod tests {
         let pids = registry_pids(tmp.path());
         let dir = Directory::new(&runs, &pids);
         let cache = TaskCache::default();
-        let first = cache.graph(&runs[0], &dir, &Messages::default(), tmp.path(), &[]);
+        let first = cache.graph(
+            &runs[0],
+            &dir,
+            &Messages::default(),
+            (tmp.path(), &tmp.path().join(".codex")),
+        );
         let path = tmp.path().join(format!(".claude/projects/-w/{A}.jsonl"));
         let mut body = std::fs::read_to_string(&path).unwrap();
         body.push_str(&image_result("2026-12-10T09:00:00.000Z", "r1", 1));
         body.push('\n');
         std::fs::write(&path, body).unwrap();
-        let second = cache.graph(&runs[0], &dir, &Messages::default(), tmp.path(), &[]);
-        let fresh =
-            TaskCache::default().graph(&runs[0], &dir, &Messages::default(), tmp.path(), &[]);
+        let second = cache.graph(
+            &runs[0],
+            &dir,
+            &Messages::default(),
+            (tmp.path(), &tmp.path().join(".codex")),
+        );
+        let fresh = TaskCache::default().graph(
+            &runs[0],
+            &dir,
+            &Messages::default(),
+            (tmp.path(), &tmp.path().join(".codex")),
+        );
         assert_eq!(first.captures.len(), 1);
         assert_eq!(second.captures.len(), 2);
         assert!(second.captures.iter().any(|c| c.id == first.captures[0].id));
@@ -1447,13 +1555,157 @@ mod tests {
         );
     }
 
+    const T0: u64 = 1_796_889_600; // 2026-12-10T08:00:00Z
+
+    fn touch(path: &Path, bytes: &[u8], at: u64) {
+        std::fs::write(path, bytes).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at))
+            .unwrap();
+    }
+
     #[test]
-    fn posted_captures_hang_from_their_step_and_show_for_any_harness() {
+    fn file_captures_hang_from_their_step_or_sub_agent_and_count_a_path_once() {
+        let png = b"\x89PNG\r\n\x1a\n0000";
         let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path().join("w");
+        std::fs::create_dir(&cwd).unwrap();
+        touch(&cwd.join("x.png"), png, T0 + 602);
+        touch(&cwd.join("y.png"), png, T0 + 195);
+        let sm = "mcp__session-map__update";
+        let write = |at: &str, id: &str, file: &str| {
+            tool_use(at, "Write", id, serde_json::json!({"file_path": file}))
+        };
+        let done = |at: &str, id: &str| {
+            serde_json::json!({"type":"user","timestamp":at,
+                "message":{"content":[{"type":"tool_result","tool_use_id":id,"content":"ok"}]}})
+            .to_string()
+        };
+        write_transcript(
+            tmp.path(),
+            &[
+                tool_use(
+                    "2026-12-10T08:00:00.000Z",
+                    sm,
+                    "u1",
+                    plan(&[("S1", "in_progress"), ("S2", "pending")]),
+                ),
+                write("2026-12-10T08:00:00.000Z", "w1", "x.png"),
+                done("2026-12-10T08:00:05.000Z", "w1"),
+                tool_use(
+                    "2026-12-10T08:09:00.000Z",
+                    sm,
+                    "u2",
+                    plan(&[("S1", "completed"), ("S2", "in_progress")]),
+                ),
+                write("2026-12-10T08:10:00.000Z", "w2", "x.png"),
+                done("2026-12-10T08:10:05.000Z", "w2"),
+                tool_use(
+                    "2026-12-10T08:03:00.000Z",
+                    "Agent",
+                    "a1",
+                    serde_json::json!({"description": "look"}),
+                ),
+                result(
+                    "2026-12-10T08:04:00.000Z",
+                    "a1",
+                    serde_json::json!({"status": "completed", "agentId": "abc123"}),
+                ),
+            ],
+        );
+        let sub = tmp
+            .path()
+            .join(format!(".claude/projects/-w/{A}/subagents"));
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(
+            sub.join("agent-abc123.jsonl"),
+            [
+                write("2026-12-10T08:03:10.000Z", "s1", "y.png"),
+                done("2026-12-10T08:03:20.000Z", "s1"),
+            ]
+            .join("\n")
+                + "\n",
+        )
+        .unwrap();
+        let mut a = run(&format!("claude:{A}"), "alpha", "2026-12-10T08:30:00.000Z");
+        a.cwd = cwd.display().to_string();
+        let mut m = map_with(vec![]);
+        m.steps = vec![
+            MapStep {
+                text: "S1".into(),
+                status: "completed".into(),
+            },
+            MapStep {
+                text: "S2".into(),
+                status: "in_progress".into(),
+            },
+        ];
+        a.map = Some(m);
+        let g = graph(tmp.path(), &[a], &Messages::default());
+        let caps: Vec<(&str, &str, &str)> = g
+            .captures
+            .iter()
+            .map(|c| (c.label.as_str(), c.node.as_str(), c.source.as_str()))
+            .collect();
+        assert_eq!(
+            caps,
+            vec![
+                ("x.png", "step:2", "file"),
+                ("y.png", "agent:abc123", "file")
+            ]
+        );
+        assert!(g.files.contains_key(&g.captures[0].id));
+        assert!(g.captures[1].id.starts_with("f.abc123."));
+    }
+
+    #[test]
+    fn codex_captures_hang_from_the_current_step_else_the_goal() {
         let mut codex = run(
             "codex:019a0b7c-1d2e-7f30-8a41-5b6c7d8e9f01",
             "cx",
             "2026-12-10T08:00:00.000Z",
+        );
+        let found = |offset: u64, step: Option<&str>| crate::captures::CodexFound {
+            offset,
+            n: 0,
+            label: "exec".into(),
+            media_type: "image/png".into(),
+            at: Some(format!("2026-12-10T08:0{offset}:00.000Z")),
+            step: step.map(str::to_string),
+        };
+        let mut scan = CodexScan::default();
+        scan.found = vec![
+            found(1, Some("Two")),
+            found(2, None),
+            found(3, Some("Gone")),
+        ];
+        let tmp = tempfile::tempdir().unwrap();
+        let build_for = |run: &AgentRun| {
+            let all = vec![run.clone()];
+            let pids = registry_pids(tmp.path());
+            let dir = Directory::new(&all, &pids);
+            let src = Sources {
+                home: tmp.path(),
+                codex: Some(&scan),
+            };
+            build(run, &dir, &Messages::default(), &TaskState::default(), &src)
+        };
+        let nodes = |g: &TaskGraph| -> Vec<(String, String, String)> {
+            g.captures
+                .iter()
+                .map(|c| (c.id.clone(), c.node.clone(), c.source.clone()))
+                .collect()
+        };
+        let plain = build_for(&codex);
+        assert_eq!(
+            nodes(&plain)
+                .iter()
+                .map(|c| c.1.as_str())
+                .collect::<Vec<_>>(),
+            vec!["goal", "goal", "goal"]
         );
         let mut m = map_with(vec![]);
         m.steps = vec![
@@ -1466,43 +1718,18 @@ mod tests {
                 status: "in_progress".into(),
             },
         ];
+        codex.progress = Some(m.progress());
         codex.map = Some(m);
-        let posted = |id: &str, step: Option<&str>, at: &str| Posted {
-            id: id.into(),
-            name: "rec.gif".into(),
-            caption: Some("cap".into()),
-            step: step.map(str::to_string),
-            media_type: "image/gif".into(),
-            bytes: 4,
-            at: at.into(),
-        };
-        let all = vec![codex.clone()];
-        let pids = registry_pids(tmp.path());
-        let dir = Directory::new(&all, &pids);
-        let g = TaskCache::default().graph(
-            &codex,
-            &dir,
-            &Messages::default(),
-            tmp.path(),
-            &[
-                posted("p.1", Some("Two"), "2026-12-10T08:01:00.000Z"),
-                posted("p.2", Some("Not a step"), "2026-12-10T08:02:00.000Z"),
-                posted("p.3", None, "2026-12-10T08:03:00.000Z"),
-            ],
-        );
-        let nodes: Vec<(&str, &str)> = g
-            .captures
-            .iter()
-            .map(|c| (c.id.as_str(), c.node.as_str()))
-            .collect();
+        let g = build_for(&codex);
         assert_eq!(
-            nodes,
-            vec![("p.3", "goal"), ("p.2", "goal"), ("p.1", "step:2")]
+            nodes(&g),
+            vec![
+                ("c.3.0".into(), "goal".into(), "codex".into()),
+                ("c.2.0".into(), "step:2".into(), "codex".into()),
+                ("c.1.0".into(), "step:2".into(), "codex".into()),
+            ]
         );
-        assert_eq!(g.captures[2].source, "posted");
-        assert_eq!(g.captures[2].caption.as_deref(), Some("cap"));
     }
-
     #[test]
     fn a_run_without_a_map_has_a_goal_from_its_title() {
         let tmp = tempfile::tempdir().unwrap();

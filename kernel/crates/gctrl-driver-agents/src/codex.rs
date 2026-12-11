@@ -190,6 +190,23 @@ pub fn read_threads(db: &Path) -> rusqlite::Result<Vec<Thread>> {
     rows.collect()
 }
 
+/// The rollout file of Codex run `run`, from the newest state database.
+pub fn rollout_path(codex_home: &Path, run: &crate::model::AgentRun) -> Option<PathBuf> {
+    if run.harness != Harness::Codex {
+        return None;
+    }
+    let db = find_state_db(codex_home)?;
+    let c = open(&db).ok()?;
+    let path: String = c
+        .query_row(
+            "SELECT rollout_path FROM threads WHERE lower(id) = ?1",
+            [run.native_id.to_ascii_lowercase()],
+            |r| r.get(0),
+        )
+        .ok()?;
+    Some(PathBuf::from(path))
+}
+
 /// What the tail of a rollout file says about its thread.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RolloutTail {

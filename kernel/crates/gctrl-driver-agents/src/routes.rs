@@ -1,6 +1,5 @@
 //! `/api/agents/*` routes. Contract: spec § HTTP API.
 
-use crate::captures::MAX_BODY;
 use crate::gather::{gather, GatherRequest};
 use crate::index::{launch_request, owning_run, AgentIndex, Caller, ListOptions};
 use crate::kernel_maps::valid_run_id;
@@ -8,7 +7,7 @@ use crate::model::{AgentRun, Harness, LiveStatus, MapHandoff, OpenResponse};
 use crate::procs;
 use crate::start::{self, PromptError};
 use axum::{
-    extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, State},
+    extract::{ConnectInfo, FromRequestParts, Path, Query, State},
     http::{request::Parts, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -169,7 +168,7 @@ async fn tasks(State(index): State<Arc<AgentIndex>>, Path(id): Path<String>) -> 
     }
 }
 
-/// Cache header for capture images: an id names the same bytes forever.
+/// Cache header for capture images: an id names the same bytes while the file stands.
 const CAPTURE_CACHE: &str = "private, max-age=31536000, immutable";
 
 async fn get_capture(
@@ -191,122 +190,6 @@ async fn get_capture(
         )
             .into_response(),
         Ok(None) => (StatusCode::NOT_FOUND, "unknown capture").into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
-    }
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct CaptureParams {
-    name: Option<String>,
-    caption: Option<String>,
-    step: Option<String>,
-}
-
-/// Store the posted file for the run the sender is inside, or for `target`
-/// when it names the sender's own run.
-fn store_capture(
-    idx: &AgentIndex,
-    peer: Option<SocketAddr>,
-    target: Option<String>,
-    params: CaptureParams,
-    media: &str,
-    body: &[u8],
-) -> Result<Response, (StatusCode, String)> {
-    if let Some(id) = &target {
-        if !valid_run_id(id) {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                "id must be <harness>:<native id> with a known harness".into(),
-            ));
-        }
-    }
-    let owner = writer_run(idx, peer, None)?;
-    if target.as_ref().is_some_and(|id| *id != owner) {
-        return Err((
-            StatusCode::FORBIDDEN,
-            format!("a process inside run {owner} cannot post a capture for another run"),
-        ));
-    }
-    let name = params.name.as_deref().map(str::trim).unwrap_or_default();
-    if name.is_empty() || name.chars().count() > crate::captures::NAME_MAX {
-        return Err((StatusCode::BAD_REQUEST, "name required".into()));
-    }
-    let media_type = media
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_ascii_lowercase();
-    if crate::captures::sniff(body) != Some(media_type.as_str()) {
-        return Err((
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "png, jpeg, gif or webp only".into(),
-        ));
-    }
-    let all = idx.refresh_if_older(LIST_MAX_AGE, Utc::now());
-    let post = crate::captures::NewPost {
-        name,
-        caption: params.caption.as_deref(),
-        step: params.step.as_deref(),
-        media_type: &media_type,
-        body,
-    };
-    let (id, node, created) = idx
-        .post_capture(&all, &owner, post)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    let status = if created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
-    Ok((
-        status,
-        Json(serde_json::json!({"id": id, "run": owner, "node": node})),
-    )
-        .into_response())
-}
-
-async fn post_capture_by_process(
-    State(index): State<Arc<AgentIndex>>,
-    peer: Peer,
-    Query(params): Query<CaptureParams>,
-    headers: axum::http::HeaderMap,
-    body: axum::body::Bytes,
-) -> Response {
-    post_capture(index, peer, None, params, headers, body).await
-}
-
-async fn post_capture_for_run(
-    State(index): State<Arc<AgentIndex>>,
-    Path(id): Path<String>,
-    peer: Peer,
-    Query(params): Query<CaptureParams>,
-    headers: axum::http::HeaderMap,
-    body: axum::body::Bytes,
-) -> Response {
-    post_capture(index, peer, Some(id), params, headers, body).await
-}
-
-async fn post_capture(
-    index: Arc<AgentIndex>,
-    peer: Peer,
-    target: Option<String>,
-    params: CaptureParams,
-    headers: axum::http::HeaderMap,
-    body: axum::body::Bytes,
-) -> Response {
-    let media = headers
-        .get(axum::http::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default()
-        .to_string();
-    match tokio::task::spawn_blocking(move || {
-        store_capture(&index, peer.0, target, params, &media, &body)
-    })
-    .await
-    {
-        Ok(Ok(resp)) => resp,
-        Ok(Err(e)) => e.into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
 }
@@ -683,14 +566,6 @@ pub fn router<S: Clone + Send + Sync + 'static>(index: Arc<AgentIndex>) -> Route
         .route("/api/agents/graph", get(graph))
         .route("/api/agents/{id}/tasks", get(tasks))
         .route("/api/agents/{id}/captures/{capture}", get(get_capture))
-        .route(
-            "/api/agents/captures",
-            post(post_capture_by_process).layer(DefaultBodyLimit::max(MAX_BODY)),
-        )
-        .route(
-            "/api/agents/{id}/captures",
-            post(post_capture_for_run).layer(DefaultBodyLimit::max(MAX_BODY)),
-        )
         .route("/api/agents/{id}", get(get_one))
         .route("/api/agents/gather", post(gather_runs))
         .route("/api/agents/map", post(update_map_by_process))
@@ -997,6 +872,8 @@ mod tests {
         for unlisted in [
             "t.main.1.0",
             "p.0123456789abcdef",
+            "f.main.1.0",
+            "c.1.0",
             "t.%2E%2E%2Fevil.0.0",
             "t.main.0.0.0",
         ] {
@@ -1023,50 +900,140 @@ mod tests {
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
+    fn set_mtime(path: &std::path::Path, secs: u64) {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(secs))
+            .unwrap();
+    }
+
+    /// 2026-12-10T08:00:02Z.
+    const IN_WINDOW: u64 = 1_796_889_602;
+
     #[tokio::test]
-    async fn posting_a_capture_follows_the_status_table() {
+    async fn serves_a_file_a_call_wrote_only_while_the_file_still_fits() {
+        let tmp = tempfile::tempdir().unwrap();
+        live_home(tmp.path());
+        let shot = tmp.path().join("api/shot.png");
+        std::fs::write(&shot, PNG).unwrap();
+        set_mtime(&shot, IN_WINDOW);
+        let path = tmp.path().join(format!(".claude/projects/-w/{SID}.jsonl"));
+        let call = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"w1","name":"Write","input":{"file_path":"shot.png"}}]},"timestamp":"2026-12-10T08:00:00.000Z"}"#;
+        let done = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"w1","content":"ok"}]},"timestamp":"2026-12-10T08:00:05.000Z"}"#;
+        let mut body = std::fs::read_to_string(&path).unwrap();
+        body.push_str(&format!("{call}\n{done}\n"));
+        std::fs::write(path, body).unwrap();
+        let index = Arc::new(AgentIndex::new(Paths::from_home(tmp.path())));
+        let get = |uri: String| {
+            let index = Arc::clone(&index);
+            async move { raw(&index, "GET", &uri, None, vec![], false).await }
+        };
+
+        let (status, _, body) = get(format!("/api/agents/claude:{SID}/tasks")).await;
+        assert_eq!(status, StatusCode::OK);
+        let g = json_of(&body);
+        let cap = &g["captures"][0];
+        assert_eq!(cap["source"], "file");
+        assert_eq!(cap["label"], "shot.png");
+        assert_eq!(cap["media_type"], "image/png");
+        assert_eq!(cap["node"], "goal");
+        let id = cap["id"].as_str().unwrap().to_string();
+
+        let (status, headers, bytes) = get(format!("/api/agents/claude:{SID}/captures/{id}")).await;
+        assert_eq!((status, bytes.as_slice()), (StatusCode::OK, PNG));
+        assert_eq!(headers["content-type"], "image/png");
+
+        // Rewritten after the call: no longer served.
+        set_mtime(&shot, IN_WINDOW + 3600);
+        let (status, _, _) = get(format!("/api/agents/claude:{SID}/captures/{id}")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (_, _, body) = get(format!("/api/agents/claude:{SID}/tasks")).await;
+        assert!(json_of(&body)["captures"].as_array().unwrap().is_empty());
+
+        // Back in the window, then deleted.
+        set_mtime(&shot, IN_WINDOW);
+        let (status, _, _) = get(format!("/api/agents/claude:{SID}/captures/{id}")).await;
+        assert_eq!(status, StatusCode::OK);
+        std::fs::remove_file(&shot).unwrap();
+        let (status, _, _) = get(format!("/api/agents/claude:{SID}/captures/{id}")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn posting_a_capture_is_gone() {
         let tmp = tempfile::tempdir().unwrap();
         live_home(tmp.path());
         let index =
             Arc::new(AgentIndex::new(Paths::from_home(tmp.path())).with_peer_pid(from_inside));
-        let url = "/api/agents/captures?name=shot.png&caption=Filters";
+        for url in [
+            "/api/agents/captures?name=shot.png".to_string(),
+            format!("/api/agents/claude:{SID}/captures?name=shot.png"),
+        ] {
+            let (status, _, _) =
+                raw(&index, "POST", &url, Some("image/png"), PNG.to_vec(), true).await;
+            assert!(
+                status == StatusCode::NOT_FOUND || status == StatusCode::METHOD_NOT_ALLOWED,
+                "{url} {status}"
+            );
+        }
+    }
 
-        let (status, _, body) =
-            raw(&index, "POST", url, Some("image/png"), PNG.to_vec(), true).await;
-        assert_eq!(status, StatusCode::CREATED);
-        let first = json_of(&body);
-        assert_eq!(first["run"], format!("claude:{SID}"));
-        assert_eq!(first["node"], "goal");
-        let id = first["id"].as_str().unwrap().to_string();
-        assert!(id.starts_with("p.") && id.len() == 18);
+    const CODEX_ID: &str = "019a0b7c-1d2e-7f30-8a41-5b6c7d8e9f01";
 
-        let (status, _, body) =
-            raw(&index, "POST", url, Some("image/png"), PNG.to_vec(), true).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(json_of(&body)["id"], id);
+    fn home_with_a_codex_run(tmp: &std::path::Path) {
+        use base64::Engine;
+        let codex = tmp.join(".codex");
+        std::fs::create_dir_all(&codex).unwrap();
+        let rollout = codex.join("rollout.jsonl");
+        let data = base64::engine::general_purpose::STANDARD.encode(PNG);
+        let call = r#"{"timestamp":"2026-12-10T08:00:01.000Z","type":"response_item","payload":{"type":"custom_tool_call","id":"i","status":"completed","call_id":"k1","name":"exec","input":"x"}}"#;
+        let out = format!(
+            r#"{{"timestamp":"2026-12-10T08:00:02.000Z","type":"response_item","payload":{{"type":"custom_tool_call_output","call_id":"k1","output":[{{"type":"input_text","text":"t"}},{{"type":"input_image","image_url":"data:image/png;base64,{data}"}}]}}}}"#
+        );
+        std::fs::write(&rollout, format!("{call}\n{out}\n")).unwrap();
+        let c = rusqlite::Connection::open(codex.join("state_5.sqlite")).unwrap();
+        c.execute_batch(&format!(
+            "CREATE TABLE threads (
+               id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, created_at INTEGER NOT NULL,
+               updated_at INTEGER NOT NULL, source TEXT NOT NULL, cwd TEXT NOT NULL,
+               title TEXT NOT NULL, tokens_used INTEGER NOT NULL DEFAULT 0,
+               archived INTEGER NOT NULL DEFAULT 0, git_branch TEXT, git_origin_url TEXT,
+               first_user_message TEXT NOT NULL DEFAULT '', model TEXT,
+               updated_at_ms INTEGER, created_at_ms INTEGER, name TEXT, thread_source TEXT);
+             INSERT INTO threads VALUES ('{CODEX_ID}','{}',1,2,'cli','/w','fix',1,0,NULL,NULL,'x',NULL,NULL,NULL,NULL,'user');",
+            rollout.display()
+        ))
+        .unwrap();
+    }
 
-        let (_, _, body) = raw(
+    #[tokio::test]
+    async fn lists_and_serves_the_images_of_a_codex_run() {
+        let tmp = tempfile::tempdir().unwrap();
+        home_with_a_codex_run(tmp.path());
+        let index = Arc::new(AgentIndex::new(Paths::from_home(tmp.path())));
+        let run = format!("codex:{CODEX_ID}");
+        let (status, _, body) = raw(
             &index,
             "GET",
-            &format!("/api/agents/claude:{SID}/tasks"),
+            &format!("/api/agents/{run}/tasks"),
             None,
             vec![],
             false,
         )
         .await;
-        let cap = json_of(&body)["captures"][0].clone();
-        assert_eq!(
-            (
-                cap["id"].as_str(),
-                cap["source"].as_str(),
-                cap["caption"].as_str()
-            ),
-            (Some(id.as_str()), Some("posted"), Some("Filters"))
-        );
+        assert_eq!(status, StatusCode::OK);
+        let g = json_of(&body);
+        let cap = &g["captures"][0];
+        assert_eq!(cap["source"], "codex");
+        assert_eq!(cap["label"], "exec");
+        assert_eq!(cap["node"], "goal");
+        let id = cap["id"].as_str().unwrap();
         let (status, headers, bytes) = raw(
             &index,
             "GET",
-            &format!("/api/agents/claude:{SID}/captures/{id}"),
+            &format!("/api/agents/{run}/captures/{id}"),
             None,
             vec![],
             false,
@@ -1074,74 +1041,16 @@ mod tests {
         .await;
         assert_eq!((status, bytes.as_slice()), (StatusCode::OK, PNG));
         assert_eq!(headers["content-type"], "image/png");
-
-        // The named-run form requires the sender to be inside that run.
-        let named = format!("/api/agents/claude:{SID}/captures?name=n.png");
         let (status, _, _) = raw(
             &index,
-            "POST",
-            &named,
-            Some("image/png"),
-            PNG.to_vec(),
-            true,
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        let other = "/api/agents/claude:other/captures?name=n.png";
-        let (status, _, _) =
-            raw(&index, "POST", other, Some("image/png"), PNG.to_vec(), true).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-
-        let (status, _, _) = raw(
-            &index,
-            "POST",
-            "/api/agents/captures",
-            Some("image/png"),
-            PNG.to_vec(),
-            true,
-        )
-        .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "name missing");
-        let long = format!("/api/agents/captures?name={}", "x".repeat(121));
-        let (status, _, _) =
-            raw(&index, "POST", &long, Some("image/png"), PNG.to_vec(), true).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "name too long");
-        let (status, _, _) = raw(&index, "POST", url, Some("image/gif"), PNG.to_vec(), true).await;
-        assert_eq!(
-            status,
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "magic differs from the type"
-        );
-        let (status, _, _) = raw(
-            &index,
-            "POST",
-            url,
-            Some("text/plain"),
-            b"hi".to_vec(),
-            true,
-        )
-        .await;
-        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
-        let mut big = PNG.to_vec();
-        big.resize(20 * 1024 * 1024 + 1, 0);
-        let (status, _, _) = raw(&index, "POST", url, Some("image/png"), big, true).await;
-        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
-
-        let outside =
-            Arc::new(AgentIndex::new(Paths::from_home(tmp.path())).with_peer_pid(from_outside));
-        let (status, _, _) =
-            raw(&outside, "POST", url, Some("image/png"), PNG.to_vec(), true).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        let (status, _, _) = raw(
-            &outside,
-            "POST",
-            url,
-            Some("image/png"),
-            PNG.to_vec(),
+            "GET",
+            &format!("/api/agents/{run}/captures/c.0.0"),
+            None,
+            vec![],
             false,
         )
         .await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "no recorded peer");
+        assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

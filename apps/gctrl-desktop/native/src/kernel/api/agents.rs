@@ -358,7 +358,7 @@ pub struct Capture {
     pub id: String,
     /// The task-graph node the capture belongs to.
     pub node: String,
-    /// `transcript` or `posted`.
+    /// `transcript`, `file` or `codex`.
     #[serde(default)]
     pub source: String,
     #[serde(default)]
@@ -637,7 +637,7 @@ mod tests {
             "nodes": [],
             "edges": [],
             "captures": [
-                {"id": "p.3f9c", "node": "step:1", "source": "posted", "label": "a.gif",
+                {"id": "f.main.12.0", "node": "step:1", "source": "file", "label": "a.gif",
                  "caption": "Typing", "media_type": "image/gif", "at": "2026-12-10T08:16:00Z"},
                 {"id": "t.main.1.0", "node": "goal", "label": "b.png", "media_type": "image/png"}
             ],
