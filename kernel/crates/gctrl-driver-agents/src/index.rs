@@ -1,7 +1,7 @@
 //! In-memory index of agent runs, rebuilt from the harness adapters.
 
 use crate::adapter::{Adapter, RunRecord, ScanCtx};
-use crate::captures::{read_image, NewPost, Store};
+use crate::captures::{read_codex_image, read_file, read_image};
 use crate::claude::ClaudeAdapter;
 use crate::codex::CodexAdapter;
 use crate::hermes::HermesAdapter;
@@ -45,8 +45,6 @@ pub struct Paths {
     pub maps_dir: PathBuf,
     /// Where `POST /api/agents` writes first prompts for the shell to read.
     pub prompts_dir: PathBuf,
-    /// Where captures posted to `POST /api/agents/captures` are kept.
-    pub captures_dir: PathBuf,
 }
 
 impl Paths {
@@ -58,7 +56,6 @@ impl Paths {
             pi_sessions: home.join(".pi").join("agent").join("sessions"),
             maps_dir: home.join(".gctrl").join("agent-maps"),
             prompts_dir: home.join(".gctrl").join("agent-prompts"),
-            captures_dir: home.join(".gctrl").join("agent-captures"),
         }
     }
 
@@ -69,7 +66,6 @@ impl Paths {
         if let Some(data) = dirs::data_dir() {
             p.maps_dir = data.join("gctrl").join("agent-maps");
             p.prompts_dir = data.join("gctrl").join("agent-prompts");
-            p.captures_dir = data.join("gctrl").join("agent-captures");
         }
         let env = |k: &str| {
             std::env::var_os(k)
@@ -144,7 +140,7 @@ pub struct AgentIndex {
     home: PathBuf,
     network: Network,
     task_cache: TaskCache,
-    captures: Store,
+    codex_home: PathBuf,
 }
 
 #[derive(Default)]
@@ -293,7 +289,7 @@ impl AgentIndex {
         let reported = KernelMaps::open(paths.maps_dir.clone());
         let mut index = Self::with_parts(paths.adapters(), paths.home.clone(), reported);
         index.prompts_dir = paths.prompts_dir;
-        index.captures = Store::new(paths.captures_dir);
+        index.codex_home = paths.codex_home;
         index
     }
 
@@ -322,7 +318,7 @@ impl AgentIndex {
             peer_pid: procs::tcp_peer_pid,
             network: Network::new(home.clone()),
             task_cache: TaskCache::default(),
-            captures: Store::new(home.join(".gctrl").join("agent-captures")),
+            codex_home: home.join(".codex"),
             home,
         }
     }
@@ -408,15 +404,16 @@ impl AgentIndex {
         let run = runs.iter().find(|r| r.id == id)?;
         let pids = registry_pids(&self.home);
         let dir = Directory::new(runs, &pids);
-        let posted = self.captures.list(id, Utc::now());
-        Some(
-            self.task_cache
-                .graph(run, &dir, &self.network.peek(), &self.home, &posted),
-        )
+        Some(self.task_cache.graph(
+            run,
+            &dir,
+            &self.network.peek(),
+            (&self.home, &self.codex_home),
+        ))
     }
 
     /// The media type and bytes of capture `capture` of run `id`, when the
-    /// run's task graph lists it.
+    /// run's task graph lists it. A file capture's file is checked again.
     pub fn capture_image(
         &self,
         runs: &[AgentRun],
@@ -425,8 +422,14 @@ impl AgentIndex {
     ) -> Option<(String, Vec<u8>)> {
         let graph = self.task_graph(runs, id)?;
         graph.captures.iter().find(|c| c.id == capture)?;
-        if capture.starts_with("p.") {
-            return self.captures.read(id, capture);
+        if capture.starts_with("f.") {
+            return read_file(graph.files.get(capture)?);
+        }
+        if let Some(rest) = capture.strip_prefix("c.") {
+            let run = runs.iter().find(|r| r.id == id)?;
+            let rollout = crate::codex::rollout_path(&self.codex_home, run)?;
+            let (offset, n) = rest.split_once('.')?;
+            return read_codex_image(&rollout, offset.parse().ok()?, n.parse().ok()?);
         }
         let mut parts = capture.strip_prefix("t.")?.split('.');
         let (file, offset, n) = (parts.next()?, parts.next()?, parts.next()?);
@@ -439,33 +442,6 @@ impl AgentIndex {
             _ => return None,
         };
         read_image(&path, offset.parse().ok()?, n.parse().ok()?)
-    }
-
-    /// Store a capture posted for run `id`. Returns the stored capture's id,
-    /// the graph node it belongs to, and whether it is new.
-    pub fn post_capture(
-        &self,
-        runs: &[AgentRun],
-        id: &str,
-        post: NewPost<'_>,
-    ) -> std::io::Result<(String, String, bool)> {
-        let now = Utc::now();
-        self.captures.prune_all(now);
-        let current = runs
-            .iter()
-            .find(|r| r.id == id)
-            .and_then(|r| r.progress.as_ref())
-            .and_then(|p| p.current_step.clone());
-        let post = NewPost {
-            step: post.step.or(current.as_deref()),
-            ..post
-        };
-        let (entry, created) = self.captures.add(id, post, now)?;
-        let node = self
-            .task_graph(runs, id)
-            .and_then(|g| g.captures.into_iter().find(|c| c.id == entry.id))
-            .map_or_else(|| "goal".to_string(), |c| c.node);
-        Ok((entry.id, node, created))
     }
 
     /// Apply the default filters and count what they hide.

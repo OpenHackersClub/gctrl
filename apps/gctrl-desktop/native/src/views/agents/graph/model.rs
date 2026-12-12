@@ -550,7 +550,7 @@ mod tests {
         Capture {
             id: id.into(),
             node: node.into(),
-            source: "posted".into(),
+            source: "file".into(),
             label: id.into(),
             caption: None,
             media_type: "image/png".into(),

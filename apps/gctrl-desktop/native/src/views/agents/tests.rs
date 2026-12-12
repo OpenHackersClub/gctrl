@@ -1404,12 +1404,12 @@ fn gif_bytes() -> Vec<u8> {
 fn task_graph_shots(id: &str) -> serde_json::Value {
     let mut g = task_graph(id);
     g["captures"] = serde_json::json!([
-        {"id": "p.1", "node": "step:1", "source": "posted", "label": "a.png",
+        {"id": "p.1", "node": "step:1", "source": "file", "label": "a.png",
          "media_type": "image/png", "at": "2026-12-10T08:00:00Z"},
         {"id": "p.2", "node": "agent:x", "source": "transcript", "label": "b.gif",
          "caption": "Typing filters the board", "media_type": "image/gif",
          "at": "2026-12-10T09:00:00Z"},
-        {"id": "p.3", "node": "step:1", "source": "posted", "label": "c.png",
+        {"id": "p.3", "node": "step:1", "source": "file", "label": "c.png",
          "media_type": "image/png", "at": "2026-12-10T10:00:00Z"}
     ]);
     g
@@ -1648,7 +1648,7 @@ fn a_failed_or_unsupported_capture_shows_a_placeholder_and_the_graph_keeps_polli
     assert_eq!(read(cx, &view, |v| v.graphs.cached_captures()), 3);
 }
 
-/// A run with `n` posted PNG captures `q.1`..`q.n`, `q.n` the newest.
+/// A run with `n` PNG captures `q.1`..`q.n`, `q.n` the newest.
 fn many_captures(
     cx: &mut TestAppContext,
     n: usize,

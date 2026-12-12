@@ -18,7 +18,7 @@
 8. **Message**: one Claude Code cross-session message. The sender's transcript holds a `SendMessage` tool call with `recipient_kind = "session"` whose result carries `msg_id`; the receiver's transcript holds a `user` line whose `origin` has `kind = "peer"` and the same `msg_id`.
 9. **Task graph**: one run's work as nodes and edges: its goal, steps, tasks, sub-agents, messages sent, hand-offs and GitHub refs, with the captures on each node (§ Task graph).
 10. **Session map**: what a session reports about its own work: goal, status (`active`, `blocked`, `handoff`, `done`) with a one-line summary, steps, open hand-offs, GitHub refs and reports. The shape follows the Claude Code session-map mod and is harness-neutral.
-11. **Capture**: an image a run produced while it worked: a screenshot a tool returned, an image file the run read, or a file the run posted (§ Captures).
+11. **Capture**: an image a run produced while it worked: a screenshot a tool returned, an image file the run read, an image file a tool call wrote, or an image a Codex tool returned (§ Captures).
 
 ## Sources
 
@@ -283,8 +283,8 @@ A body with no ids returns 400. When opening the window fails, the call returns 
     { "from": "goal", "to": "ref:https://github.com/o/r/pull/271", "kind": "ref" }
   ],
   "captures": [
-    { "id": "p.3f9c1d0a7b2e4c55", "node": "step:1", "source": "posted", "label": "search-flow.gif",
-      "caption": "Typing filters the board", "media_type": "image/gif", "at": "2026-12-10T08:16:00Z" },
+    { "id": "f.main.190114.0", "node": "step:1", "source": "file", "label": "search-flow.gif",
+      "media_type": "image/gif", "at": "2026-12-10T08:16:00Z" },
     { "id": "t.a2ec5ae57a2975759.5120.0", "node": "agent:a2ec5ae57a2975759", "source": "transcript",
       "label": "computer screenshot", "media_type": "image/jpeg", "at": "2026-12-10T08:14:00Z" },
     { "id": "t.main.183422.0", "node": "step:1", "source": "transcript", "label": "board.png",
@@ -294,22 +294,10 @@ A body with no ids returns 400. When opening the window fails, the call returns 
 }
 ```
 
-Every node field other than `id`, `kind` and `label` is optional. `captures` lists the run's captures newest first (§ Captures); `caption` is optional.
+Every node field other than `id`, `kind` and `label` is optional. `captures` lists the run's captures newest first (§ Captures); `caption` is optional and the kernel sets none today.
 
-`GET /api/agents/{id}/captures/{capture}` returns one capture's image with its `Content-Type` and `Cache-Control: private, max-age=31536000, immutable`. 404 when the run's task graph lists no capture with that id.
+`GET /api/agents/{id}/captures/{capture}` returns one capture's image with its `Content-Type` and `Cache-Control: private, max-age=31536000, immutable`. 404 when the run's task graph lists no capture with that id, and for a file capture whose file no longer passes § Captures rule 5.
 
-`POST /api/agents/captures?name=<file name>&caption=<text>&step=<step text>` adds a capture to the live run that holds the sending process (§ Captures). The body is the file, and `Content-Type` is `image/png`, `image/jpeg`, `image/gif` or `image/webp`:
-
-| Case | Status | Body |
-| --- | --- | --- |
-| Stored | 201 | `{"id": "p.3f9c1d0a7b2e4c55", "run": "claude:26e3…", "node": "step:2"}` |
-| The same bytes were posted to this run before | 200 | The stored capture's `{"id", "run", "node"}` |
-| `name` missing, or longer than 120 characters | 400 | `name required` |
-| Another `Content-Type`, or the body's first bytes do not match it | 415 | `png, jpeg, gif or webp only` |
-| Body above 20 MiB; checked before the sender | 413 | |
-| The sender is inside no live run | 403 | As for `POST /api/agents/map` |
-
-`POST /api/agents/{id}/captures` takes the same request for a named run, and requires the sender to be inside it (as for `POST /api/agents/{id}/map`).
 
 ## Open and resume
 
@@ -543,17 +531,26 @@ A capture is an image a run produced while it worked. The task graph lists each 
 | `source` | A capture is | `label` |
 | --- | --- | --- |
 | `transcript` | An `image` block in a `tool_result` of the run's Claude Code transcript or of one of its sub-agent transcripts (`<session>/subagents/agent-<agentId>.jsonl`), other than a `Read` of a `.pdf`. Screenshots from Claude in Chrome and computer use, and image files the run read, arrive this way. | `Read`: the file name. Else the tool name without its `mcp__<server>__` prefix, then the input's `action` when it has one (`computer screenshot`) |
-| `posted` | A file sent to `POST /api/agents/captures` or `POST /api/agents/{id}/captures`, for an image the transcript does not carry: a GIF recording, a screenshot taken from the shell, a capture from a Codex, Hermes or Pi run | The `name` parameter |
+| `file` | An image file a Claude Code tool call named and wrote while it ran (rule 5): a screenshot a script saved, a GIF recording from the browser tools, a test-failure screenshot | The file name |
+| `codex` | An `input_image` item with a `data:` URL in a `custom_tool_call_output` or `function_call_output` of the run's Codex rollout (`~/.codex/sessions/**/rollout-*.jsonl`). Images attached to a prompt are not captures. | The tool call's name (`exec`) |
 
-1. A capture in a sub-agent transcript belongs to that sub-agent's node, `agent:<agentId>`. Another transcript capture belongs to the step that was current when its tool result was recorded, by § Task graph edge rule 3. A posted capture belongs to the step whose text equals its `step` parameter once both have runs of whitespace collapsed to one space and are cut to 200 characters, else to the run's current step when it was posted (`progress.current_step`). A capture whose node is not in the graph belongs to the goal.
-2. Ids stay the same across polls. A transcript capture is `t.<file>.<offset>.<n>`: `<file>` is `main` or the sub-agent's agentId, `<offset>` is the byte offset of its line in that file, and `<n>` is the image's position among the line's images, from 0. A posted capture is `p.<hash>`, the first 16 hex digits of the file's SHA-256.
+1. A capture in a sub-agent transcript belongs to that sub-agent's node, `agent:<agentId>`. Another Claude Code capture belongs to the step that was current when its tool result was recorded, by § Task graph edge rule 3. A Codex capture belongs to the step that was current when its output was recorded: the step a `session-map__update` call in the rollout left in progress, else the next one due; a Codex run whose rollout has no such call uses the run's current step (`progress.current_step`). A capture whose node is not in the graph belongs to the goal.
+2. Ids stay the same across polls. A transcript capture is `t.<file>.<offset>.<n>`: `<file>` is `main` or the sub-agent's agentId, `<offset>` is the byte offset of its line in that file, and `<n>` is the image's position among the line's images, from 0. A file capture is `f.<file>.<offset>.<n>`: the line is the `tool_result` or the task notification that finished the call, and `<n>` is the path's position among that line's paths, from 0. A Codex capture is `c.<offset>.<n>`: `<offset>` is the byte offset of the output line in the rollout and `<n>` is the image's position among that line's output images.
 3. The graph keeps the newest 300 captures; `truncated.captures` counts the rest.
-4. The parser keeps each transcript capture's position, not its image. `GET /api/agents/{id}/captures/{capture}` reads the line again and decodes the image. The driver parses each listed sub-agent transcript for lines that contain `"type":"image"`, `"name":"Read"` or `"name":"mcp__` (the calls that name an image), from the byte offset its last parse reached, and parses the main transcript for the same lines in the pass that builds the rest of the graph.
-5. The kernel stores a posted file as `<data dir>/gctrl/agent-captures/<harness prefix>-<native id>/<hash>.<ext>`, with one line per capture (`id`, `name`, `caption`, `step`, `media_type`, `bytes`, `at`) in `index.jsonl` beside it. Files have mode 0600 and directories 0700. The kernel deletes a posted capture 30 days after it was posted. `caption` and `step` are cut to 300 characters.
+4. The parser keeps each transcript and Codex capture's position, not its image. `GET /api/agents/{id}/captures/{capture}` reads the line again and decodes the image. The driver parses each listed sub-agent transcript, and the main transcript in the pass that builds the rest of the graph, from the byte offset its last parse reached. A line is parsed only when it holds `"type":"image"`, `"name":"Read"`, `"name":"mcp__`, an image extension (`.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`, in lower or upper case), `<task-notification>`, a `run_in_background` call, or the result of a call whose input named an image path. A `tool_use` line also records its time without being parsed. A rollout line is parsed only when it holds `"input_image"` in a `_call_output` payload, or is a tool call (its name labels the output).
+5. A file is a capture of a Claude Code run when all of these hold:
+   1. A tool call of the run or of one of its sub-agents names the file's path in its input, in its result text, or, for a call with `run_in_background`, in the task notification recorded when it finishes (an `attachment` of type `queued_command` whose text carries `<task-notification>`, `<task-id>` and `<tool-use-id>`). A relative path resolves against the run's cwd, and `~/` against the home directory. A path that appears only in a background command's output file does not count.
+   2. The file's modification time lies in the call's window, ends included, compared in milliseconds: from the `tool_use` line's timestamp to its `tool_result` line's timestamp, or for a background call to the notification's timestamp.
+   3. The file's canonical path, symlinks resolved, lies under the run's cwd, the session's Claude Code temp directory (`<tmp>/claude-<uid>/<project>/<session id>`, the parent of its scratchpad and background task outputs), or `~/Downloads`.
+   4. Its leading bytes show png, jpeg, gif or webp, and it is at most 20 MiB.
+   5. The same call's result carries no image block. A result that does is a `transcript` capture, and the call's input paths are not file captures.
+   6. `GET /api/agents/{id}/captures/{capture}` checks 2 to 4 again and streams the file: a file deleted or rewritten since the listing is not served.
+
+   A path named by several calls is one capture, from the first call whose window holds the file's modification time. The kernel copies nothing. Images written into the repository during a call count.
 
 ## Privacy
 
 1. `/api/agents/*` is served only by the local kernel. The gctrl-board Cloudflare Worker does not proxy it, so prompts and paths stay on the machine.
 2. First prompts are files readable only by the user, deleted 7 days after they are written.
-3. Captures show whatever was on screen. Posted captures are files readable only by the user, and the app keeps fetched captures in memory only.
+3. Captures show whatever was on screen or on disk. A file capture is served only from the run's cwd, its session temp directory or `~/Downloads`, and only while its modification time still lies in the call's window. The kernel stores no capture; the app keeps fetched captures in memory only.
 4. The kernel's host-allowlist middleware limits every route to loopback Host headers, and every `/api/agents/*` route requires the kernel API token ([shell/components.md § Authentication](../../implementation/shell/components.md#authentication)).
